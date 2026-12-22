@@ -165,7 +165,7 @@ static void init_dim(uint32 *image, dimension *dim, int img_size)
  * Encodes an image into a sprite data structure, considers
  * special colors.
  */
-uint16 *image_writer_t::encode_image16(int x, int y, dimension *dim, int *len, bool &has_special_colors)
+uint16 *image_writer_t::encode_image16(int x, int y, dimension *dim, int *len)
 {
 	int line;
 	uint16 *dest;
@@ -210,9 +210,6 @@ uint16 *image_writer_t::encode_image16(int x, int y, dimension *dim, int *len, b
 			while(  !is_transparent(pix)  ) {
 				// write the colored pixel
 				PIXVAL pixval = pixrgb_to_pixval(pix);
-				if (!has_special_colors && pixval >= 0x8000  &&  pixval < 0x8020 + (16 * 31)) {
-					has_special_colors = true;
-				}
 				if(  pixval >= 0x8020  &&  !has_transparent  ) {
 					if(  count  ) {
 						*colored_run_counter = endian(uint16(count));
@@ -261,6 +258,124 @@ uint16 *image_writer_t::encode_image16(int x, int y, dimension *dim, int *len, b
 
 	return dest_base;
 }
+
+
+
+#ifndef SIM_BIG_ENDIAN
+#define mem_write_uint16(p,i) {*p++=i;*p++=(i>>8);}
+#else 
+#define mem_write_uint16(p,i) {*p++=(i>>8);*p++=i;}
+#endif
+#define mem_write_argb(p,i) { *p++ = i>>24; *p++=i>>16; *p++=i>>8; *p++=i; }
+#define mem_write_rgb(p,i) { *p++=i>>16; *p++=i>>8; *p++=i; }
+
+/**
+ * Encodes an image into a 32 bit data structe
+ * may fail on special colorsspecial colors.
+ *
+ * the data are rle encoded
+ * rle is either
+ * 0x8000+count : clear run (transparent)
+ * 0x4000+count : alpha run, followed by count argb 4 byte data
+ * 0x0000+count : color_run, followed by count rgb 3 byte data
+ * end of row marked by 0x0000
+ */
+uint8* image_writer_t::encode_image32(int x, int y, dimension* dim, int* len, bool break_on_special_colors)
+{
+	int line;
+	uint8* dest;
+	uint8* dest_base = new uint8[img_size * img_size * 4];
+	uint8* colored_run_counter;
+
+	dest = dest_base;
+
+	x += dim->xmin;
+	y += dim->ymin;
+
+	const int img_width = dim->xmax - dim->xmin + 1;
+	const int img_height = dim->ymax - dim->ymin + 1;
+
+	for (line = 0; line < img_height; line++) {
+		int row_px_count = 0; // index of the currently handled pixel
+
+		uint32 pix = block_getpix(x + row_px_count, y + line);
+		row_px_count++;
+
+		while (1) { // read one row, ends with 3 goto ...
+			uint16 count = 0;
+
+			if (is_transparent(pix)) {
+				// clear_run
+				do {
+					count++;
+					if (row_px_count >= img_width) { // end of line ? => not saving anything
+						goto next_row;
+					}
+					pix = block_getpix(x + row_px_count, y + line);
+					row_px_count++;
+				} while (is_transparent(pix));
+				mem_write_uint16(dest, 0x8000 | count);
+			}
+			else if (pix < ALPHA_THRESHOLD && pix > 0x00FFFFFFu) {
+				colored_run_counter = dest;
+				dest += 2;
+				// alpha_run
+				do {
+					if (break_on_special_colors) {
+						PIXVAL px = pixrgb_to_pixval(pix);
+						if (px < 0x8020 + 31*16) {
+							// special color => do 16 bit
+							delete[] dest_base;
+							return NULL;
+						}
+					}
+					mem_write_argb(dest, pix);
+					count++;
+					if (row_px_count >= img_width) { // end of line ? => not saving anything
+						mem_write_uint16(colored_run_counter, 0x4000 | count);
+						goto next_row;
+					}
+					pix = block_getpix(x + row_px_count, y + line);
+					row_px_count++;
+				} while (pix < ALPHA_THRESHOLD && pix > 0x00FFFFFFu);
+				mem_write_uint16(colored_run_counter, 0x4000 | count);
+			}
+			else if (pix <= 0x00FFFFFF) {
+				colored_run_counter = dest;
+				dest += 2;
+				// alpha_run
+				do {
+					if (break_on_special_colors) {
+						PIXVAL px = pixrgb_to_pixval(pix);
+						if (px >= 0x8000) {
+							// special color => do 16 bit
+							delete[] dest_base;
+							return NULL;
+						}
+					}
+					mem_write_rgb(dest, pix);
+					count++;
+					if (row_px_count >= img_width) { // end of line ? => not saving anything
+						mem_write_uint16(colored_run_counter, count);
+						goto next_row;
+					}
+					pix = block_getpix(x + row_px_count, y + line);
+					row_px_count++;
+				} while (pix <= 0x00FFFFFF);
+				mem_write_uint16(colored_run_counter, count);
+			}
+
+		}
+	next_row:
+		mem_write_uint16(dest, 0);
+
+	}
+
+	*len = dest - dest_base;
+
+	return dest_base;
+}
+
 
 
 bool image_writer_t::block_load(const char *fname)
@@ -375,10 +490,9 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 	else {
 		image.flags = true;
 	}
-	bool check_16bit = true;
+	bool check_16bit = an_imagekey.find('|') == std::string::npos;
 	if (an_imagekey[0] == '|') {
 		an_imagekey = an_imagekey.substr(1);
-		check_16bit = false;
 	}
 	std::string imagekey = trim(an_imagekey);
 
@@ -435,8 +549,6 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 				}
 			}
 
-
-
 			// Load complete file
 			if (!block_load(imagekey.c_str())) {
 				char reason[1024];
@@ -464,30 +576,35 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 				}
 			}
 
-			if(index==0  &&  check_16bit) {
+			if (index == 0) {
+				// subsequent images must be same size!
 				init_dim(image_data, &dim, img_size);
-				delete [] image_data;
+			}
+			delete [] image_data;
 
-				image.x += dim.xmin;
-				image.y += dim.ymin;
-				image.w = dim.xmax - dim.xmin + 1;
-				image.h = dim.ymax - dim.ymin + 1;
+			image.x += dim.xmin;
+			image.y += dim.ymin;
+			image.w = dim.xmax - dim.xmin + 1;
+			image.h = dim.ymax - dim.ymin + 1;
 
-				if (image.h > 0) {
-					int len;
-					bool has_special_colors = false;
-					pixdata[index] = encode_image16(col, row, &dim, &len, has_special_colors);
+			if (image.h > 0) {
+				int len;
+				if (check_16bit) {
+					pixdata[index] = encode_image32(col, row, &dim, &len, true);
 					pixlen[index] = len;
-					if(has_special_colors) {
+					if (pixdata[index] == 0) {
+						// we have special colors => use 16 bit
+						dbg->warning("Endocding as 16 bit because of special colors (overide with |)","%s.%s", imagekey.c_str(), numkey.c_str());
+						pixdata[index] = encode_image16(col, row, &dim, &len);
+						pixlen[index] = len*2;	// because it is saved in unit16
 						image.flags |= image_t::IMG_IS_16BIT;
 					}
 				}
+				else {
+					pixdata[index] = encode_image32(col, row, &dim, &len, false);
+					pixlen[index] = len;
+				}
 			}
-			// encode as 32 bit image if there are no special colors
-			if ((image.flags & image_t::IMG_IS_16BIT) == 0) {
-
-			}
-
 			dbg->debug( "", "image[%3u] =%-30s %-20s %5u %5u %5u %5u %5u %6u $%4x", index, an_imagekey.c_str(), imagekey.c_str(), col, row, image.x, image.y, image.w, image.h, image.flags );
 		}
 		else {
