@@ -122,7 +122,6 @@ obj_desc_t *image_reader_t::read_node(FILE *fp, obj_node_info_t &node)
 		desc->x = decode_sint16(p);
 		desc->y = decode_sint16(p);
 		desc->w = decode_sint16(p);
-		p++; // skip version information
 		desc->h = decode_sint16(p);
 		desc->flags = decode_uint8(p);
 		for( int i=0;  i<4;  ++i  ) {

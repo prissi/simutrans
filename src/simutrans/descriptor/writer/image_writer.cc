@@ -7,11 +7,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <string>
+
+#include "../image.h"
 #include "image_writer.h"
 #include "root_writer.h"
 #include "obj_node.h"
 #include "obj_pak_exception.h"
-#include "../image.h"
 #include "../../macros.h"
 #include "../../utils/simstring.h"
 #include "../../simdebug.h"
@@ -164,7 +165,7 @@ static void init_dim(uint32 *image, dimension *dim, int img_size)
  * Encodes an image into a sprite data structure, considers
  * special colors.
  */
-uint16 *image_writer_t::encode_image(int x, int y, dimension* dim, int* len)
+uint16 *image_writer_t::encode_image16(int x, int y, dimension *dim, int *len, bool &has_special_colors)
 {
 	int line;
 	uint16 *dest;
@@ -209,6 +210,9 @@ uint16 *image_writer_t::encode_image(int x, int y, dimension* dim, int* len)
 			while(  !is_transparent(pix)  ) {
 				// write the colored pixel
 				PIXVAL pixval = pixrgb_to_pixval(pix);
+				if (!has_special_colors && pixval >= 0x8000  &&  pixval < 0x8020 + (16 * 31)) {
+					has_special_colors = true;
+				}
 				if(  pixval >= 0x8020  &&  !has_transparent  ) {
 					if(  count  ) {
 						*colored_run_counter = endian(uint16(count));
@@ -357,167 +361,222 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 		scr_coord_val y = 0;
 		scr_coord_val w = 0;
 		scr_coord_val h = 0;
-		size_t len = 0;
-		uint8 zoomable = 0;
+		uint8 flags = 0;
 	} image;
 	dimension dim;
-	uint16 *pixdata = NULL;
+	void* pixdata[4] = { NULL,NULL,NULL,NULL };
+	uint32 pixlen[4] = { 0,0,0,0 };
 
 	// if first char is a '>' then this image is not zoomable
 	if(  an_imagekey[0] == '>'  ) {
 		an_imagekey = an_imagekey.substr(1);
-		image.zoomable = false;
+		image.flags = image_t::IMG_ZOOMABLE;
 	}
 	else {
-		image.zoomable = true;
+		image.flags = true;
+	}
+	bool check_16bit = true;
+	if (an_imagekey[0] == '|') {
+		an_imagekey = an_imagekey.substr(1);
+		check_16bit = false;
 	}
 	std::string imagekey = trim(an_imagekey);
 
-	if(  imagekey != "-"  &&  imagekey != ""  ) {
+	std::string next_key;
+	for (int index = 0; index < 4;  index++ ) {
 
-		// divide key in filename and image number
-		int row = -1, col = -1;
-		std::string numkey;
+		if(  !imagekey.empty()  &&  imagekey != "-"  &&  imagekey[1]!='|') {
 
-		int j = imagekey.rfind('/');
-		if(  j == -1  ) {
-			numkey = imagekey;
-		}
-		else {
-			numkey = imagekey.substr(j + 1, std::string::npos);
-		}
+			// divide key in filename and image number
+			int row = -1, col = -1;
+			std::string numkey;
 
-		int i = numkey.find('.');
-		if(  i == -1  ) {
-			char reason[1024];
-			sprintf(reason, "no image number in %s", imagekey.c_str() );
-			throw obj_pak_exception_t("image_writer_t", reason);
-		}
-		numkey = numkey.substr( i+1, std::string::npos );
+			int j = imagekey.rfind('|');
+			if (j == -1) {
+				next_key.clear();
+			}
+			else {
+				next_key = imagekey.substr(j+1);
+			}
 
-		imagekey = root_writer_t::get_inpath() + imagekey.substr( 0, imagekey.size()-numkey.size() - 1 ) + ".png";
+			j = imagekey.rfind('/');
+			if(  j == -1  ) {
+				numkey = imagekey;
+			}
+			else {
+				numkey = imagekey.substr(j + 1);
+			}
 
-		row = atoi(numkey.c_str());
+			int i = numkey.find('.');
+			if(  i == -1  ) {
+				char reason[1024];
+				sprintf(reason, "no image number in %s", imagekey.c_str() );
+				throw obj_pak_exception_t("image_writer_t", reason);
+			}
+			numkey = numkey.substr(i+1);
 
-		i = numkey.find('.');
-		if(i != -1) {
-			col = atoi( numkey.c_str()+i+1 );
+			imagekey = root_writer_t::get_inpath() + imagekey.substr( 0, imagekey.size()-numkey.size() - 1 ) + ".png";
 
-			// add image offsets
-			int comma_pos = numkey.find(',');
-			if(comma_pos != -1) {
-				numkey = numkey.substr( comma_pos+1, std::string::npos);
-				image.x = atoi( numkey.c_str() );
-				comma_pos = numkey.find(',');
+			row = atoi(numkey.c_str());
+
+			i = numkey.find('.');
+			if(i != -1) {
+				col = atoi( numkey.c_str()+i+1 );
+
+				// add image offsets
+				int comma_pos = numkey.find(',');
 				if(comma_pos != -1) {
-					image.y = atoi(numkey.substr( comma_pos + 1, std::string::npos).c_str());
+					numkey = numkey.substr(comma_pos + 1);
+					image.x = atoi( numkey.c_str() );
+					comma_pos = numkey.find(',');
+					if(comma_pos != -1) {
+						image.y = atoi(numkey.substr( comma_pos + 1).c_str());
+					}
 				}
 			}
-		}
 
-		// Load complete file
-		if (!block_load(imagekey.c_str())) {
-			char reason[1024];
-			sprintf(reason, "cannot open %s", imagekey .c_str());
-			throw obj_pak_exception_t("image_writer_t", reason);
-		}
 
-		if (col == -1) {
-			col = row % (input_img.get_width()  / img_size);
-			row = row / (input_img.get_height() / img_size);
-		}
-		if (col >= (int)(input_img.get_width() / img_size) || row >= (int)(input_img.get_height() / img_size)) {
-			char reason[1024];
-			sprintf(reason, "invalid image number in %s.%s", imagekey.c_str(), numkey.c_str());
-			throw obj_pak_exception_t("image_writer_t", reason);
-		}
-		row *= img_size;
-		col *= img_size;
 
-		// Temp. read image and determine drawing area.
-		uint32 *image_data = new uint32[img_size * img_size];
-		for (int x = 0; x < img_size; x++) {
-			for (int y = 0; y < img_size; y++) {
-				image_data[x + y * img_size] = block_getpix(x + col, y + row);
+			// Load complete file
+			if (!block_load(imagekey.c_str())) {
+				char reason[1024];
+				sprintf(reason, "cannot open %s", imagekey .c_str());
+				throw obj_pak_exception_t("image_writer_t", reason);
 			}
+
+			if (col == -1) {
+				col = row % (input_img.get_width()  / img_size);
+				row = row / (input_img.get_height() / img_size);
+			}
+			if (col >= (int)(input_img.get_width() / img_size) || row >= (int)(input_img.get_height() / img_size)) {
+				char reason[1024];
+				sprintf(reason, "invalid image number in %s.%s", imagekey.c_str(), numkey.c_str());
+				throw obj_pak_exception_t("image_writer_t", reason);
+			}
+			row *= img_size;
+			col *= img_size;
+
+			// Temp. read image and determine drawing area.
+			uint32 *image_data = new uint32[img_size * img_size];
+			for (int x = 0; x < img_size; x++) {
+				for (int y = 0; y < img_size; y++) {
+					image_data[x + y * img_size] = block_getpix(x + col, y + row);
+				}
+			}
+
+			if(index==0  &&  check_16bit) {
+				init_dim(image_data, &dim, img_size);
+				delete [] image_data;
+
+				image.x += dim.xmin;
+				image.y += dim.ymin;
+				image.w = dim.xmax - dim.xmin + 1;
+				image.h = dim.ymax - dim.ymin + 1;
+
+				if (image.h > 0) {
+					int len;
+					bool has_special_colors = false;
+					pixdata[index] = encode_image16(col, row, &dim, &len, has_special_colors);
+					pixlen[index] = len;
+					if(has_special_colors) {
+						image.flags |= image_t::IMG_IS_16BIT;
+					}
+				}
+			}
+			// encode as 32 bit image if there are no special colors
+			if ((image.flags & image_t::IMG_IS_16BIT) == 0) {
+
+			}
+
+			dbg->debug( "", "image[%3u] =%-30s %-20s %5u %5u %5u %5u %5u %6u $%4x", index, an_imagekey.c_str(), imagekey.c_str(), col, row, image.x, image.y, image.w, image.h, image.flags );
 		}
-		init_dim(image_data, &dim, img_size);
-		delete [] image_data;
-
-		image.x += dim.xmin;
-		image.y += dim.ymin;
-		image.w = dim.xmax - dim.xmin + 1;
-		image.h = dim.ymax - dim.ymin + 1;
-		image.len = 0;
-
-		if (image.h > 0) {
-			int len;
-			pixdata = encode_image(col, row, &dim, &len);
-			image.len = len;
+		else {
+			dbg->debug( "", "image[%3u] =%-30s %-20s %5u %5u %5u %5u %5u %6u $%4X", index, an_imagekey.c_str(), imagekey.c_str(), 0, 0, image.x, image.y, image.w, image.h, image.flags );
 		}
-
-		dbg->debug( "", "image[%3u] =%-30s %-20s %5u %5u %5u %5u %5u %6u %4s", index, an_imagekey.c_str(), imagekey.c_str(), col, row, image.x, image.y, image.w, image.h, (image.zoomable) ? "yes" : "no" );
-	}
-	else {
-		dbg->debug( "", "image[%3u] =%-30s %-20s %5u %5u %5u %5u %5u %6u %4s", index, an_imagekey.c_str(), imagekey.c_str(), 0, 0, image.x, image.y, image.w, image.h, (image.zoomable) ? "yes" : "no" );
-	}
 
 #if IMG_VERSION == 0
-	obj_node_t node(this, 12 + (image.len * sizeof(uint16)), &parent);
+		obj_node_t node(this, 12 + (pixlen[0] * sizeof(uint16)), &parent);
 
-	// to avoid any problems due to structure changes, we write the data manually
-	node.write_uint8 (outfp, image.x);
-	node.write_uint8 (outfp, image.w);
-	node.write_uint8 (outfp, image.y);
-	node.write_uint8 (outfp, image.h);
-	node.write_uint32(outfp, image.len);
-	node.write_uint16(outfp, 0);
-	node.write_uint8 (outfp, image.zoomable);
-	node.write_uint8 (outfp, 0);
+		// to avoid any problems due to structure changes, we write the data manually
+		node.write_uint8 (outfp, image.x);
+		node.write_uint8 (outfp, image.w);
+		node.write_uint8 (outfp, image.y);
+		node.write_uint8 (outfp, image.h);
+		node.write_uint32(outfp, pixlen[0]);
+		node.write_uint16(outfp, 0);
+		node.write_uint8 (outfp, image.zoomable);
+		node.write_uint8 (outfp, 0);
 
-	if (image.len) {
-		// only called if there is something to store
-		node.write_bytes(outfp, image.len * sizeof(STORED_PIXVAL), pixdata);
-		delete [] pixdata;
-	}
+		if (pixlen[0]) {
+			// only called if there is something to store
+			node.write_bytes(outfp, pixlen[0] * sizeof(STORED_PIXVAL), pixdata[0]);
+			delete [] pixdata[0];
+		}
+		node.check_and_write_header(outfp);
+		break;
 #elif IMG_VERSION == 1 || IMG_VERSION == 2
-	// version 1 or 2
-	obj_node_t node(this, 10 + (image.len * sizeof(uint16)), &parent);
+		// version 1 or 2
+		obj_node_t node(this, 10 + (pixlen[0] * sizeof(uint16)), &parent);
 
-	// to avoid any problems due to structure changes, we write the data manually
-	node.write_uint16(outfp, image.x);
-	node.write_uint16(outfp, image.y);
-	node.write_uint8 (outfp, image.w);
-	node.write_uint8 (outfp, image.h);
-	node.write_uint8 (outfp, IMG_VERSION);
-	node.write_uint16(outfp, image.len);
-	node.write_uint8 (outfp, image.zoomable);
+		// to avoid any problems due to structure changes, we write the data manually
+		node.write_uint16(outfp, image.x);
+		node.write_uint16(outfp, image.y);
+		node.write_uint8 (outfp, image.w);
+		node.write_uint8 (outfp, image.h);
+		node.write_uint8 (outfp, IMG_VERSION);
+		uint16 len = (uint16)pixlen[0];
+		node.write_uint16(outfp, len);
+		node.write_uint8 (outfp, image.zoomable);
+		assert(image.flags& image_t::IMG_IS_16BIT);
 
-	if (image.len) {
-		// only called if there is something to store
-		node.write_bytes(outfp, image.len * sizeof(STORED_PIXVAL), pixdata);
-		delete [] pixdata;
-	}
+		if (len) {
+			// only called if there is something to store
+			node.write_bytes(outfp, pixlen[0] * sizeof(STORED_PIXVAL), pixdata[0]);
+			delete [] pixdata[0];
+		}
+		node.check_and_write_header(outfp);
+		break;
 #elif IMG_VERSION == 3
-	obj_node_t node(this, 10 + (image.len * sizeof(uint16)), &parent);
+		obj_node_t node(this, 10 + (pixlen[0] * sizeof(uint16)), &parent);
 
-	// to avoid any problems due to structure changes, we write the data manually
-	node.write_uint16(outfp, image.x);
-	node.write_uint16(outfp, image.y);
-	node.write_uint16(outfp, image.w);
-	node.write_uint8 (outfp, IMG_VERSION);
-	node.write_uint16(outfp, image.h);
-	// no need to write len, it is now calculated automatically
-	node.write_uint8 (outfp, image.zoomable);
-
-	if (image.len) {
-		// only called, if there is something to store
-		node.write_bytes(outfp, image.len * sizeof(uint16), pixdata);
-		delete [] pixdata;
-	}
+		// to avoid any problems due to structure changes, we write the data manually
+		node.write_uint16(outfp, image.x);
+		node.write_uint16(outfp, image.y);
+		node.write_uint16(outfp, image.w);
+		node.write_uint8 (outfp, IMG_VERSION);
+		node.write_uint16(outfp, image.h);
+		// no need to write len, it is now calculated automatically
+		node.write_uint8 (outfp, image.flags);
+		assert(image.flags& image_t::IMG_IS_16BIT  ||  pixlen[0]);
+		if (pixlen[0]) {
+			// only called, if there is something to store
+			node.write_bytes(outfp, pixlen[0] * sizeof(uint16), pixdata[0]);
+			delete [] pixdata[0];
+		}
+		node.check_and_write_header(outfp);
+		break;
+#elif IMG_VERSION == 4
+		imagekey = next_key;
 #else
 #  error "Unknown image version"
 #endif
+	}
 
+#if IMG_VERSION == 4
+	obj_node_t node(this, 9 + 4 * 4 + pixlen[0] + pixlen[1] + pixlen[2] + pixlen[3], &parent);
+	node.write_uint16(outfp, image.x);
+	node.write_uint16(outfp, image.y);
+	node.write_uint16(outfp, image.w);
+	node.write_uint16(outfp, image.h);
+	node.write_uint8(outfp, image.flags);
+	node.write_uint32(outfp, pixlen[0]);
+	node.write_bytes(outfp, pixlen[0], pixdata[0]);
+	node.write_uint32(outfp, pixlen[1]);
+	node.write_bytes(outfp, pixlen[1], pixdata[1]);
+	node.write_uint32(outfp, pixlen[2]);
+	node.write_bytes(outfp, pixlen[2], pixdata[2]);
+	node.write_uint32(outfp, pixlen[3]);
+	node.write_bytes(outfp, pixlen[3], pixdata[3]);
 	node.check_and_write_header(outfp);
+#endif
 }

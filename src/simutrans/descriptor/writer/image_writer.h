@@ -50,7 +50,7 @@ private:
 
 	/// Encodes an image into a sprite data structure, considers
 	/// special colors.
-	static uint16 *encode_image(int x, int y, dimension* dim, int* len);
+	static uint16 *encode_image16(int x, int y, dimension* dim, int* len, bool &must_be_16bit);
 };
 
 #endif

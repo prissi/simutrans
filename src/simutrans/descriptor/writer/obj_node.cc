@@ -101,6 +101,9 @@ void obj_node_t::check_and_write_header(FILE *fp)
 
 void obj_node_t::write_bytes(FILE* fp, uint32 size, const void *data)
 {
+	if(size==0) {
+		return;
+	}
 	// beware of overflow
 	if (UINT32_MAX - size < this->data_write_offset ||
 		this->data_write_offset + size > desc.size)
