@@ -308,8 +308,7 @@ struct imd {
 	STORED_PIXVAL* zoom_data; // zoomed original data, stored space
 	uint32 zoom_len;    // current zoom image data size (used for allocation purposes only)
 
-	STORED_PIXVAL* base_data; // original image data, stored space
-	uint32 base_len;    // current base image data size
+	const image_t* node; // original image data
 };
 
 vector_tpl<imd> images;
@@ -392,10 +391,10 @@ static void recode_img(const image_id n, const sint8 player_nr)
 		memset(im.player_data, 0, sizeof(PIXVAL*) * MAX_PLAYER_COUNT);
 	}
 
-	PIXVAL* src = im.zoom_data ? im.zoom_data : im.base_data;
+	PIXVAL* src = im.zoom_data ? im.zoom_data : im.node->data[0];
 	PIXVAL* &dest = (im.recode_flags&FLAG_HAS_PLAYER_COLOR) ? im.player_data[player_nr] : im.recoded_data;
 	if (dest == NULL) {
-		dest = MALLOCN(PIXVAL, im.zoom_data ? im.zoom_len : im.base_len);
+		dest = MALLOCN(PIXVAL, im.zoom_data ? im.zoom_len : im.node->len[0]);
 	}
 	// contains now the player color ...
 	activate_player_color(player_nr, true);
@@ -425,9 +424,9 @@ static void recode_base_img(const image_id n, const sint8 player_nr)
 		memset(im.base_player_data, 0, sizeof(PIXVAL*) * MAX_PLAYER_COUNT);
 	}
 	bool use_zoomed = im.zoom_data && !(im.recode_flags & FLAG_ZOOMABLE);	// zoomed as base!
-	PIXVAL* src = use_zoomed ? im.zoom_data : im.base_data;
+	PIXVAL* src = use_zoomed ? im.zoom_data : im.node->data[0];
 	sint16 h = use_zoomed ? im.img.h : im.base.h;
-	uint32 len = use_zoomed ? im.zoom_len : im.base_len;
+	uint32 len = use_zoomed ? im.zoom_len : im.node->len[0];
 	PIXVAL*& dest = use_multiplayer ? im.base_player_data[player_nr] : im.base_recoded_data;
 	if (dest == NULL) {
 		dest = MALLOCN(PIXVAL, len);
@@ -573,7 +572,7 @@ static void rezoom_img(const image_id n, const uint8 zoom_factor)
 
 		if (img.img.h > 0 && img.img.w > 0) {
 			// just recalculate the image in the new size
-			PIXVAL* src = img.base_data;
+			PIXVAL* src = img.node->data[0];
 			PIXVAL* dest = NULL;
 			// embed the baseimage in an image with margin ~ remainder
 			const sint16 x_rem = (img.base.x * g_simgraph16.zoom_num[zoom_factor]) % g_simgraph16.zoom_den[zoom_factor];
@@ -1113,7 +1112,7 @@ img_t* imagemanager_t::get_base_image_size(image_id id)
 	if (id < images.get_count()) {
 		imd& image = images[id];
 		if (image.recode_flags&FLAG_ZOOMABLE  ||  image.zoom_data==NULL) {
-			image.base.data = image.base_data;
+			image.base.data = image.node->data[0];
 			return &(image.base);
 		}
 		else {
@@ -1205,38 +1204,48 @@ image_id imagemanager_t::register_image(const image_t* image_in)
 	image.base = image.img;
 
 	image.recode_flags = FLAG_REZOOM;
-	if (image_in->zoomable) {
+	if (image_in->flags&image_t::IMG_ZOOMABLE) {
 		image.recode_flags |= FLAG_ZOOMABLE;
 	}
 
-	// find out if there are really player colors
-	for (PIXVAL* src = image_in->data, y = 0; y < image_in->h; ++y) {
-		uint16 runlen;
+	if (image_in->flags & image_t::IMG_IS_16BIT) {
+		// find out if there are really player colors
+		for (PIXVAL* src = image_in->data[0], y = 0; y < image_in->h; ++y) {
+			uint16 runlen;
 
-		// decode line
-		runlen = *src++;
-		do {
-			// clear run .. nothing to do
+			// decode line
 			runlen = *src++;
-			if (runlen & TRANSPARENT_RUN) {
-				image.recode_flags |= FLAG_HAS_TRANSPARENT_COLOR;
-				runlen &= ~TRANSPARENT_RUN;
-			}
-			// no this many color pixel
-			while (runlen--) {
-				// get rgb components
-				PIXVAL s = *src++;
-				if (s >= 0x8000 && s < 0x8010) {
-					image.recode_flags |= FLAG_HAS_PLAYER_COLOR;
+			do {
+				// clear run .. nothing to do
+				runlen = *src++;
+				if (runlen & TRANSPARENT_RUN) {
+					image.recode_flags |= FLAG_HAS_TRANSPARENT_COLOR;
+					runlen &= ~TRANSPARENT_RUN;
 				}
-				else if (s >= 0x8020 && (s - 0x8020 < 16 * 31)) {
-					// Transparent player color
-					image.recode_flags |= FLAG_HAS_PLAYER_COLOR;
+				// no this many color pixel
+				while (runlen--) {
+					// get rgb components
+					PIXVAL s = *src++;
+					if (s >= 0x8000 && s < 0x8010) {
+						image.recode_flags |= FLAG_HAS_PLAYER_COLOR;
+						goto finish_player_color_check;
+					}
+					else if (s >= 0x8020 && (s - 0x8020 < 16 * 31)) {
+						// Transparent player color
+						image.recode_flags |= FLAG_HAS_PLAYER_COLOR;
+						goto finish_player_color_check;
+					}
 				}
-			}
-			runlen = *src++;
-		} while (runlen != 0); // end of row: runlen == 0
+				runlen = *src++;
+			} while (runlen != 0); // end of row: runlen == 0
+		}
 	}
+	else {
+		if(image_in->len[3]  || image_in->len[4]) {
+			image.recode_flags |= FLAG_HAS_PLAYER_COLOR;
+		}
+	}
+finish_player_color_check:
 
 	image.player_data = NULL;
 	image.player_flags = 0xFFFF; // recode all player colors
@@ -1247,9 +1256,8 @@ image_id imagemanager_t::register_image(const image_t* image_in)
 	image.zoom_data = NULL;
 	image.zoom_len = 0;
 
-	// since we do not recode them, we can work with the original data
-	image.base_data = image_in->data;
-	image.base_len = image_in->len;
+	// keep the original data
+	image.node = image_in;
 
 	images.append(image);
 
@@ -1286,6 +1294,7 @@ void imagemanager_t::free_all_images_above(image_id above)
 			}
 			free(images[id].base_player_data);
 		}
+		delete images[id].node;
 		images.remove_at(id);
 	}
 }

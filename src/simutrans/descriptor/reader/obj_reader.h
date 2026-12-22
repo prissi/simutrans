@@ -165,6 +165,19 @@ public:
 		return 0;
 	}
 
+	void read_uint8_block(uint16* dest, size_t n)
+	{
+		uint8* cpy_end = ptr + n;
+		// normal one
+		if (cpy_end <= end) {
+			memcpy(dest, ptr, n);
+			ptr = cpy_end;
+			return;
+		}
+		complain(n);
+	}
+
+
 	void read_uint16_block(uint16 *dest, size_t n)
 	{
 		uint8* cpy_end = ptr + 2 * n;

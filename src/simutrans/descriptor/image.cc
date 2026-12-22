@@ -64,34 +64,45 @@ image_t* image_t::copy_image(const image_t& other)
 	img->h = other.h;
 	img->imageid = IMG_EMPTY;
 #else
-	image_t* img = new image_t(other.len);
-	img->len = other.len;
+	image_t* img = new image_t();
 	img->x   = other.x;
 	img->y   = other.y;
 	img->w   = other.w;
 	img->h   = other.h;
 	img->imageid  = IMG_EMPTY;
-	img->zoomable = other.zoomable;
-	memcpy(img->data, other.data, other.len * sizeof(STORED_PIXVAL));
+	img->flags = other.flags;
+	memcpy(img->len, other.len, sizeof(uint32) * 4);
+	for(int i = 0; i < 4; i++) {
+		if (other.data[i]) {
+			img->data[i] = new STORED_PIXVAL[other.len[i]];
+			memcpy(img->data[i], other.data[i], other.len[i] * sizeof(STORED_PIXVAL));
+		}
+		else {
+			img->data[i] = NULL;
+		}
+	}
 #endif
 	return img;
 }
 
-// creates a single pixel dummy picture
+// creates a dummy picture
 image_t* image_t::create_single_pixel()
 {
-	image_t* desc = new image_t(4);
+	image_t* desc = new image_t();
 	desc->x = 0;
 	desc->y = 0;
-	desc->w = 1;
-	desc->h = 1;
+	desc->w = 0;
+	desc->h = 0;
 #if COLOUR_DEPTH != 0
-	desc->len = 4;
-	desc->zoomable = 0;
+	desc->flags = 0;
 	desc->data[0] = 0;
 	desc->data[1] = 0;
 	desc->data[2] = 0;
 	desc->data[3] = 0;
+	desc->len[0] = 0;
+	desc->len[1] = 0;
+	desc->len[2] = 0;
+	desc->len[3] = 0;	
 #endif
 	return desc;
 }
@@ -111,43 +122,46 @@ image_t *image_t::copy_rotate(const sint16 angle) const
 
 	image_t* target_image = copy_image(*this);
 
-	// the format is
-	// transparent PIXELVAL number
-	// PIXEL number of pixels, data*PIXVAL
-	// repeated until zero transparent pixels
-	// in pak64 case it is 0 64 64*PIXVAL 0 for a single line, e.g. 70 bytes per line for pak64
-	// first data will have an offset of two PIXVAL
-	// now you should understand below arithmetics ...
+	if (target_image->flags & image_t::IMG_IS_16BIT) {
 
-	sint16        const x_y    = w;
-	STORED_PIXVAL const* const src    = get_data();
-	STORED_PIXVAL*       const target = target_image->get_data();
+		// the format is
+		// transparent PIXELVAL number
+		// PIXEL number of pixels, data*PIXVAL
+		// repeated until zero transparent pixels
+		// in pak64 case it is 0 64 64*PIXVAL 0 for a single line, e.g. 70 bytes per line for pak64
+		// first data will have an offset of two PIXVAL
+		// now you should understand below arithmetics ...
 
-	switch(angle) {
-		case 90:
-			for(int j=0; j<x_y; j++) {
-				for(int i=0; i<x_y; i++) {
-					target[j*(x_y+3)+i+2]=src[i*(x_y+3)+(x_y-j-1)+2];
-				}
-			}
-		break;
+		sint16        const x_y    = w;
+		STORED_PIXVAL const* const src    = data[0];
+		STORED_PIXVAL*       const target = target_image->data[0];
 
-		case 180:
-			for(int j=0; j<x_y; j++) {
-				for(int i=0; i<x_y; i++) {
-					target[j*(x_y+3)+i+2]=src[(x_y-j-1)*(x_y+3)+(x_y-i-1)+2];
+		switch(angle) {
+			case 90:
+				for(int j=0; j<x_y; j++) {
+					for(int i=0; i<x_y; i++) {
+						target[j*(x_y+3)+i+2]=src[i*(x_y+3)+(x_y-j-1)+2];
+					}
 				}
-			}
-		break;
-		case 270:
-			for(int j=0; j<x_y; j++) {
-				for(int i=0; i<x_y; i++) {
-					target[j*(x_y+3)+i+2]=src[(x_y-i-1)*(x_y+3)+j+2];
+			break;
+
+			case 180:
+				for(int j=0; j<x_y; j++) {
+					for(int i=0; i<x_y; i++) {
+						target[j*(x_y+3)+i+2]=src[(x_y-j-1)*(x_y+3)+(x_y-i-1)+2];
+					}
 				}
-			}
-		break;
-		default: // no rotation, just converts to array
-			;
+			break;
+			case 270:
+				for(int j=0; j<x_y; j++) {
+					for(int i=0; i<x_y; i++) {
+						target[j*(x_y+3)+i+2]=src[(x_y-i-1)*(x_y+3)+j+2];
+					}
+				}
+			break;
+			default: // no rotation, just converts to array
+				;
+		}
 	}
 	return target_image;
 }
@@ -158,24 +172,31 @@ image_t *image_t::copy_flipvertical() const
 #if COLOUR_DEPTH == 0
 	return create_single_pixel();
 #endif
+	assert((w == h && x == 0 && y == 0));
+
 	image_t* target_image = copy_image(*this);
 
-	// the format is
-	// transparent PIXELVAL number
-	// PIXEL number of pixels, data*PIXVAL
-	// repeated until zero transparent pixels
-	// in pak64 case it is 0 64 64*PIXVAL 0 for a single line, e.g. 70 bytes per line for pak64
-	// first data will have an offset of two PIXVAL
-	// now you should understand below arithmetics ...
+	if (flags & image_t::IMG_IS_16BIT) {
+		// the format is
+		// transparent PIXELVAL number
+		// PIXEL number of pixels, data*PIXVAL
+		// repeated until zero transparent pixels
+		// in pak64 case it is 0 64 64*PIXVAL 0 for a single line, e.g. 70 bytes per line for pak64
+		// first data will have an offset of two PIXVAL
+		// now you should understand below arithmetics ...
 
-	sint16        const x_y    = w;
-	STORED_PIXVAL const* const src    = get_data();
-	STORED_PIXVAL*       const target = target_image->get_data();
+		sint16        const x_y    = w;
+		STORED_PIXVAL const* const src    = data[0];
+		STORED_PIXVAL*       const target = target_image->data[0];
 
-	for(  int j = 0;  j < x_y;  j++  ) {
-		for(  int i = 0;  i < x_y;  i++  ) {
-			target[i * (x_y + 3) + j + 2] = src[(x_y - i - 1) * (x_y + 3) + j + 2];
+		for(  int j = 0;  j < x_y;  j++  ) {
+			for(  int i = 0;  i < x_y;  i++  ) {
+				target[i * (x_y + 3) + j + 2] = src[(x_y - i - 1) * (x_y + 3) + j + 2];
+			}
 		}
+	}
+	else {
+		dbg->fatal("no 32 bit images", "");
 	}
 	return target_image;
 }
@@ -186,24 +207,31 @@ image_t *image_t::copy_fliphorizontal() const
 #if COLOUR_DEPTH == 0
 	return create_single_pixel();
 #endif
+	// assumes square uncompressed image
+	assert((w == h && x == 0 && y == 0));
+
 	image_t* target_image  = copy_image(*this);
+	if(flags&IMG_IS_16BIT) {
+		// the format is
+		// transparent PIXELVAL number
+		// PIXEL number of pixels, data*PIXVAL
+		// repeated until zero transparent pixels
+		// in pak64 case it is 0 64 64*PIXVAL 0 for a single line, e.g. 70 bytes per line for pak64
+		// first data will have an offset of two PIXVAL
+		// now you should understand below arithmetics ...
 
-	// the format is
-	// transparent PIXELVAL number
-	// PIXEL number of pixels, data*PIXVAL
-	// repeated until zero transparent pixels
-	// in pak64 case it is 0 64 64*PIXVAL 0 for a single line, e.g. 70 bytes per line for pak64
-	// first data will have an offset of two PIXVAL
-	// now you should understand below arithmetics ...
+		sint16        const x_y    = w;
+		STORED_PIXVAL const* const src    = data[0];
+		STORED_PIXVAL*       const target = target_image->data[0];
 
-	sint16        const x_y    = w;
-	STORED_PIXVAL const* const src    = get_data();
-	STORED_PIXVAL*       const target = target_image->get_data();
-
-	for(  int i = 0;  i < x_y;  i++  ) {
-		for(  int j = 0;  j < x_y;  j++  ) {
-			target[i * (x_y + 3) + j + 2] = src[i * (x_y + 3) + (x_y - j - 1) + 2];
+		for(  int i = 0;  i < x_y;  i++  ) {
+			for(  int j = 0;  j < x_y;  j++  ) {
+				target[i * (x_y + 3) + j + 2] = src[i * (x_y + 3) + (x_y - j - 1) + 2];
+			}
 		}
+	}
+	else {
+		dbg->fatal("no 32 bit images", "");
 	}
 	return target_image;
 }

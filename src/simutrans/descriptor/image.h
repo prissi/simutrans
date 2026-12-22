@@ -106,44 +106,54 @@ private:
 public:
 	static const uint32 rgbtab[SPECIAL];
 
-	size_t len = 0;       ///< length of data[] in STORED_PIXVAL units
+	enum {
+		IMG_ZOOMABLE = 1,
+		IMG_IS_16BIT = 2,
+		IMG_HAS_PLAYER1_COLOR = 4,
+		IMG_HAS_PLAYER2_COLOR = 8,
+		IMG_HAS_NIGHT_COLOR = 16
+	};
+
+	// the images in different formats:
+	// DAY+NIGHT are 32 bit compressed
+	// PLAYER1+2 are 8 bit grayscales only containing area with player colors
+	enum {IMG_DAY, IMG_NIGHT, IMG_PLAYER1, IMG_PLAYER2 };
+
 	scr_coord_val x = 0;  ///< x offset of data[] image
 	scr_coord_val y = 0;  ///< y offset of data[] image
 	scr_coord_val w = 0;  ///< width of data[] image
 	scr_coord_val h = 0;  ///< height of data[] image
 	image_id imageid = 0; ///< Graphics renderer image id
-	uint8 zoomable = 0;   ///< some images may not be zoomed i.e. icons
-	STORED_PIXVAL *data = NULL;  ///< RLE encoded image data, stored space
+	uint8 flags = 0;      ///< some images may not be zoomed i.e. icons
+	uint32 len[4] = { 0,0,0,0 };         ///< length of data[] in STORED_PIXVAL units
+	STORED_PIXVAL* data[4] = { 0,0,0,0 };///< RLE encoded image data, stored space
 
 	void* operator new(size_t) { return ifl.gimme_node(); }
 	void operator delete(void* p) { return ifl.putback_node(p); }
-
+/*
 	image_t(size_t len_=0)
 	{
 		if (len_) {
 			alloc(len_);
 		}
 	}
-
+*/
 	~image_t()
 	{
-		delete [] data;
-	}
-
-	void alloc(size_t len_)
-	{
-		delete [] data;
-		data = new STORED_PIXVAL[len_];
-		len = len_;
+		for (int i = 0; i < 4; i++) {
+			if (data[i]) {
+				delete[] data[i];
+			}
+		}
 	}
 
 	static image_t* copy_image(const image_t& other);
 
 	const image_t* get_pic() const { return this; }
-
+/*
 	STORED_PIXVAL const* get_data() const { return data; }
 	STORED_PIXVAL*       get_data()       { return data; }
-
+	*/
 	image_id get_id() const { return imageid; }
 
 	/* rotate_image_data - produces a (rotated) image
