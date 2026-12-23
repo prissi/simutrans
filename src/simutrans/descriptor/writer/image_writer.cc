@@ -266,11 +266,11 @@ uint16 *image_writer_t::encode_image16(int x, int y, dimension *dim, int *len)
 #else 
 #define mem_write_uint16(p,i) {*p++=(i>>8);*p++=i;}
 #endif
-#define mem_write_argb(p,i) { *p++ = i>>24; *p++=i>>16; *p++=i>>8; *p++=i; }
-#define mem_write_rgb(p,i) { *p++=i>>16; *p++=i>>8; *p++=i; }
+#define mem_write_argb(p,i) { *p++=i>>24; *p++=i>>16; *p++=i>>8; *p++=i; }
+#define mem_write_rgb(p,i) { *p++=0; *p++=i>>16; *p++=i>>8; *p++=i; } // wasting on byte per pixel
 
 /**
- * Encodes an image into a 32 bit data structe
+ * Encodes an image into a 32 bit data struct
  * may fail on special colorsspecial colors.
  *
  * the data are rle encoded
@@ -375,7 +375,6 @@ uint8* image_writer_t::encode_image32(int x, int y, dimension* dim, int* len, bo
 
 	return dest_base;
 }
-
 
 
 bool image_writer_t::block_load(const char *fname)
