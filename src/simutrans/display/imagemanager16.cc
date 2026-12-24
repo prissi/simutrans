@@ -391,10 +391,10 @@ static void recode_img(const image_id n, const sint8 player_nr)
 		memset(im.player_data, 0, sizeof(PIXVAL*) * MAX_PLAYER_COUNT);
 	}
 
-	PIXVAL* src = im.zoom_data ? im.zoom_data : im.node->data[0];
+	PIXVAL* src = im.zoom_data ? im.zoom_data : (PIXVAL*)im.node->data[0];
 	PIXVAL* &dest = (im.recode_flags&FLAG_HAS_PLAYER_COLOR) ? im.player_data[player_nr] : im.recoded_data;
 	if (dest == NULL) {
-		dest = MALLOCN(PIXVAL, im.zoom_data ? im.zoom_len : im.node->len[0]);
+		dest = MALLOCN(PIXVAL, im.zoom_data ? im.zoom_len : im.node->len[0]/2);
 	}
 	// contains now the player color ...
 	activate_player_color(player_nr, true);
@@ -424,9 +424,9 @@ static void recode_base_img(const image_id n, const sint8 player_nr)
 		memset(im.base_player_data, 0, sizeof(PIXVAL*) * MAX_PLAYER_COUNT);
 	}
 	bool use_zoomed = im.zoom_data && !(im.recode_flags & FLAG_ZOOMABLE);	// zoomed as base!
-	PIXVAL* src = use_zoomed ? im.zoom_data : im.node->data[0];
+	PIXVAL* src = use_zoomed ? im.zoom_data : (PIXVAL*)im.node->data[0];
 	sint16 h = use_zoomed ? im.img.h : im.base.h;
-	uint32 len = use_zoomed ? im.zoom_len : im.node->len[0];
+	uint32 len = use_zoomed ? im.zoom_len : im.node->len[0]/2;
 	PIXVAL*& dest = use_multiplayer ? im.base_player_data[player_nr] : im.base_recoded_data;
 	if (dest == NULL) {
 		dest = MALLOCN(PIXVAL, len);
@@ -572,7 +572,7 @@ static void rezoom_img(const image_id n, const uint8 zoom_factor)
 
 		if (img.img.h > 0 && img.img.w > 0) {
 			// just recalculate the image in the new size
-			PIXVAL* src = img.node->data[0];
+			PIXVAL* src = (PIXVAL *)img.node->data[0];
 			PIXVAL* dest = NULL;
 			// embed the baseimage in an image with margin ~ remainder
 			const sint16 x_rem = (img.base.x * g_simgraph16.zoom_num[zoom_factor]) % g_simgraph16.zoom_den[zoom_factor];
@@ -1028,6 +1028,26 @@ scr_rect imagemanager_t::get_image_offset(image_id image)
 }
 
 
+// base image (can be xoomed in case of unrezoomable images!)
+// 
+img_t* imagemanager_t::get_base_image_size(image_id id)
+{
+	if (id < images.get_count()) {
+		imd& image = images[id];
+		if (image.recode_flags & FLAG_ZOOMABLE || image.zoom_data == NULL) {
+			image.base.data = (PIXVAL*)image.node->data[0];
+			return &(image.base);
+		}
+		else {
+			// unzoomable images could be ironically zoomed once to fit the size
+			image.img.data = image.zoom_data;
+			return &(images[id].img);
+		}
+	}
+	return NULL;
+}
+
+
 // query un-zoomed size
 scr_rect imagemanager_t::get_base_image_offset(image_id image)
 {
@@ -1155,26 +1175,6 @@ img_t* imagemanager_t::get_image_size(image_id id)
 }
 
 
-// base image (can be xoomed in case of unrezoomable images!)
-// 
-img_t* imagemanager_t::get_base_image_size(image_id id)
-{
-	if (id < images.get_count()) {
-		imd& image = images[id];
-		if (image.recode_flags&FLAG_ZOOMABLE  ||  image.zoom_data==NULL) {
-			image.base.data = image.node->data[0];
-			return &(image.base);
-		}
-		else {
-			// unzoomable images could be ironically zoomed once to fit the size
-			image.img.data = image.zoom_data;
-			return &(images[id].img);
-		}
-	}
-	return NULL;
-}
-
-
 // with all player colors etc flattened.
 img_t* imagemanager_t::get_base_image(image_id id, uint8 player_nr)
 {
@@ -1234,7 +1234,7 @@ uint32 imagemanager_t::get_count()
 image_id imagemanager_t::register_image(const image_t* image_in)
 {
 	/* valid image? */
-	if (image_in->len == 0 || image_in->h == 0) {
+	if (image_in->len[0] == 0 || image_in->h == 0) {
 		dbg->warning("register_image()", "Ignoring image because of missing data");
 		return IMG_EMPTY;
 	}
@@ -1260,7 +1260,7 @@ image_id imagemanager_t::register_image(const image_t* image_in)
 
 	if (image_in->flags & image_t::IMG_IS_16BIT) {
 		// find out if there are really player colors
-		for (PIXVAL* src = image_in->data[0], y = 0; y < image_in->h; ++y) {
+		for (PIXVAL* src = (PIXVAL *)image_in->data[0], y = 0; y < image_in->h; ++y) {
 			uint16 runlen;
 
 			// decode line

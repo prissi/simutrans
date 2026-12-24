@@ -71,11 +71,11 @@ image_t* image_t::copy_image(const image_t& other)
 	img->h   = other.h;
 	img->imageid  = IMG_EMPTY;
 	img->flags = other.flags;
-	memcpy(img->len, other.len, sizeof(uint32) * 4);
-	for(int i = 0; i < 4; i++) {
+	memcpy(img->len, other.len, sizeof(uint32) * MAX_PIX);
+	for(int i = 0; i < MAX_PIX; i++) {
 		if (other.data[i]) {
-			img->data[i] = new STORED_PIXVAL[other.len[i]];
-			memcpy(img->data[i], other.data[i], other.len[i] * sizeof(STORED_PIXVAL));
+			img->data[i] = new uint8[other.len[i]];
+			memcpy(img->data[i], other.data[i], other.len[i]);
 		}
 		else {
 			img->data[i] = NULL;
@@ -133,8 +133,8 @@ image_t *image_t::copy_rotate(const sint16 angle) const
 		// now you should understand below arithmetics ...
 
 		sint16        const x_y    = w;
-		STORED_PIXVAL const* const src    = data[0];
-		STORED_PIXVAL*       const target = target_image->data[0];
+		STORED_PIXVAL const* const src = (const STORED_PIXVAL*)(data[0]);
+		STORED_PIXVAL* const    target = (STORED_PIXVAL*)(target_image->data[0]);
 
 		switch(angle) {
 			case 90:
@@ -186,8 +186,8 @@ image_t *image_t::copy_flipvertical() const
 		// now you should understand below arithmetics ...
 
 		sint16        const x_y    = w;
-		STORED_PIXVAL const* const src    = data[0];
-		STORED_PIXVAL*       const target = target_image->data[0];
+		STORED_PIXVAL const* const src = (const STORED_PIXVAL*)(data[0]);
+		STORED_PIXVAL* const    target = (STORED_PIXVAL*)(target_image->data[0]);
 
 		for(  int j = 0;  j < x_y;  j++  ) {
 			for(  int i = 0;  i < x_y;  i++  ) {
@@ -221,8 +221,8 @@ image_t *image_t::copy_fliphorizontal() const
 		// now you should understand below arithmetics ...
 
 		sint16        const x_y    = w;
-		STORED_PIXVAL const* const src    = data[0];
-		STORED_PIXVAL*       const target = target_image->data[0];
+		STORED_PIXVAL const* const src    = (const STORED_PIXVAL *)(data[0]);
+		STORED_PIXVAL*       const target = (STORED_PIXVAL *)(target_image->data[0]);
 
 		for(  int i = 0;  i < x_y;  i++  ) {
 			for(  int j = 0;  j < x_y;  j++  ) {

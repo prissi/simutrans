@@ -206,10 +206,10 @@ uint16 *image_writer_t::encode_image16(int x, int y, dimension *dim, int *len)
 			colored_run_counter = dest++;
 			count = 0;
 
-			PIXVAL has_transparent = 0;
+			uint16 has_transparent = 0;
 			while(  !is_transparent(pix)  ) {
 				// write the colored pixel
-				PIXVAL pixval = pixrgb_to_pixval(pix);
+				uint16 pixval = pixrgb_to_pixval(pix);
 				if(  pixval >= 0x8020  &&  !has_transparent  ) {
 					if(  count  ) {
 						*colored_run_counter = endian(uint16(count));
@@ -322,7 +322,7 @@ uint8* image_writer_t::encode_image32(int x, int y, dimension* dim, int* len, bo
 				// alpha_run
 				do {
 					if (break_on_special_colors) {
-						PIXVAL px = pixrgb_to_pixval(pix);
+						uint16 px = pixrgb_to_pixval(pix);
 						if (px < 0x8020 + 31*16) {
 							// special color => do 16 bit
 							delete[] dest_base;
@@ -346,7 +346,7 @@ uint8* image_writer_t::encode_image32(int x, int y, dimension* dim, int* len, bo
 				// alpha_run
 				do {
 					if (break_on_special_colors) {
-						PIXVAL px = pixrgb_to_pixval(pix);
+						uint16 px = pixrgb_to_pixval(pix);
 						if (px >= 0x8000) {
 							// special color => do 16 bit
 							delete[] dest_base;
@@ -478,8 +478,8 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 		uint8 flags = 0;
 	} image;
 	dimension dim;
-	void* pixdata[4] = { NULL,NULL,NULL,NULL };
-	uint32 pixlen[4] = { 0,0,0,0 };
+	void* pixdata[MAX_PIX] = { NULL,NULL,NULL };
+	uint32 pixlen[MAX_PIX] = { 0,0,0 };
 
 	// if first char is a '>' then this image is not zoomable
 	if(  an_imagekey[0] == '>'  ) {
@@ -496,7 +496,7 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 	std::string imagekey = trim(an_imagekey);
 
 	std::string next_key;
-	for (int index = 0; index < 4;  index++ ) {
+	for (int index = 0; index < MAX_PIX;  index++ ) {
 
 		if(  !imagekey.empty()  &&  imagekey != "-"  &&  imagekey[1]!='|') {
 
@@ -679,7 +679,7 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 	}
 
 #if IMG_VERSION == 4
-	obj_node_t node(this, 9 + 4 * 4 + pixlen[0] + pixlen[1] + pixlen[2] + pixlen[3], &parent);
+	obj_node_t node(this, 9 + 4 * MAX_PIX + pixlen[0] + pixlen[1] + pixlen[2] + pixlen[3], &parent);
 	node.write_uint16(outfp, image.x);
 	node.write_uint16(outfp, image.y);
 	node.write_uint16(outfp, image.w);

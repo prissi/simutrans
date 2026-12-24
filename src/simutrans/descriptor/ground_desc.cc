@@ -44,8 +44,8 @@ static image_t* create_textured_tile(const image_t* image_lightmap, const image_
 	image_t *image_dest = image_lightmap->copy_rotate(0);
 #if COLOUR_DEPTH != 0
 	if (image_dest->flags & image_t::IMG_IS_16BIT) {
-		STORED_PIXVAL* dest = image_dest->data[0];
-		STORED_PIXVAL const* const texture = image_texture->data[0];
+		STORED_PIXVAL* dest = (STORED_PIXVAL *)image_dest->data[0];
+		STORED_PIXVAL const* const texture = (const STORED_PIXVAL*)image_texture->data[0];
 		assert(image_texture->get_pic()->flags & image_t::IMG_IS_16BIT);
 		sint16        const x_y     = image_texture->get_pic()->w;
 		// now mix the images
@@ -83,7 +83,7 @@ static image_t* create_textured_tile(const image_t* image_lightmap, const image_
 				x += *dest;
 			} while(  (*dest++)!=0 );
 		}
-		assert(dest - image_dest->data[0] == (ptrdiff_t)image_dest->get_pic()->len[0]);
+		assert(dest - (STORED_PIXVAL*)image_dest->data[0] == (ptrdiff_t)image_dest->get_pic()->len[0]/2);
 	}
 	else {
 		dbg->fatal("no 32 bit images", "");	
@@ -118,7 +118,7 @@ static image_t* create_alpha_tile(const image_t* image_lightmap, slope_t::type s
 
 		image_t *image_dest = image_lightmap->copy_rotate(0);
 
-		STORED_PIXVAL const* const alphamap  = image_alphamap->data[0];
+		STORED_PIXVAL const* const alphamap  = (const STORED_PIXVAL *)image_alphamap->data[0];
 		const sint32 x_y     = image_dest->get_pic()->w;
 		const sint32 mix_x_y = image_alphamap->get_pic()->w;
 		sint16 tile_x, tile_y;
@@ -147,7 +147,7 @@ static image_t* create_alpha_tile(const image_t* image_lightmap, slope_t::type s
 		const sint16 corner_nw_y = (x_y / 2) - corner_nw(slope) * tile_raster_scale_y( TILE_HEIGHT_STEP, x_y );
 		const sint16 middle_y = (corner_se_y + corner_nw_y) / 2;
 		// now mix the images
-		STORED_PIXVAL* dest = image_dest->data[0];
+		STORED_PIXVAL* dest = (STORED_PIXVAL*)image_dest->data[0];
 		for(  int j = 0;  j < image_dest->get_pic()->h;  j++  ) {
 			tile_y = image_dest->get_pic()->y + j;
 			tile_x = *dest++;
@@ -262,7 +262,7 @@ static image_t* create_texture_from_tile(const image_t* image, const image_t* re
 
 		// assumes ref is texture image with no clear runs, full rows.
 		image_t *image_dest = image_t::copy_image(*ref);
-		STORED_PIXVAL *const sp2 = image_dest->data[0];
+		STORED_PIXVAL *const sp2 = (STORED_PIXVAL*)image_dest->data[0];
 
 		assert(ref->w == ref->y + ref->h  &&  ref->x == 0);
 
@@ -270,7 +270,7 @@ static image_t* create_texture_from_tile(const image_t* image, const image_t* re
 		const sint32 height= image->get_pic()->h;
 
 		// decode image and put it into dest
-		const STORED_PIXVAL* sp = image->data[0];
+		const STORED_PIXVAL* sp = (const STORED_PIXVAL * )image->data[0];
 
 		for(int y = 0;  y < height;  y++  ) {
 

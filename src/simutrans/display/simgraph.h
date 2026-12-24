@@ -91,7 +91,7 @@ typedef image_id stretch_map_t[3][3];
 enum simgraph_type_t
 {
 	SIMGRAPH_TYPE_NULL     = 0, // Dummy renderer, used for headless servers
-	SIMGRAPH_TYPE_SOFTWARE = 1, // 16 bit software (CPU) renderer, default
+	SIMGRAPH_TYPE_SOFTWARE = 1 // 16 bit software (CPU) renderer
 };
 
 

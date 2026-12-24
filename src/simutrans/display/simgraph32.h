@@ -3,14 +3,14 @@
  * (see LICENSE.txt)
  */
 
-#ifndef DISPLAY_SIMGRAPH16_H
-#define DISPLAY_SIMGRAPH16_H
+#ifndef DISPLAY_SIMGRAPH32_H
+#define DISPLAY_SIMGRAPH32_H
 
 
 #include "simgraph.h"
 
 
-extern simgraph_t g_simgraph16;
+extern simgraph_t g_simgraph32;
 
 
 #endif

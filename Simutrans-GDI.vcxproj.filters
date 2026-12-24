@@ -1059,9 +1059,6 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)src\squirrel\squirrel\sqvm.cc">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="src\simutrans\display\simgraph16.cc">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="src\simutrans\music\w32_midi.cc">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -1107,7 +1104,10 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)src\simutrans\gui\way_builder_frame.cc">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="src\simutrans\display\imagemanager16.cc">
+    <ClCompile Include="src\simutrans\display\imagemanager32.cc">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\simutrans\display\simgraph32.cc">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>

@@ -23,12 +23,19 @@
 
 typedef uint8 palette_index_t;
 
+#ifndef COLOUDEPTH==32
 //######## pixels stored in system type (uint16) ################
 //######## That definition does not belog here!  ################
 typedef uint16 PIXVAL;
 
 // PIXVAL with above flags (eg. transparent) (uint32)
 typedef uint32 FLAGGED_PIXVAL;
+#else
+typedef uint32 PIXVAL;
+
+// PIXVAL with above flags (eg. transparent) (uint32)
+typedef uint64 FLAGGED_PIXVAL;
+#endif
 
 /**
  * Bits of a FLAGGED_PIXVAL that carry the screen colour rather than a draw flag.

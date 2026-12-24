@@ -25,7 +25,6 @@ private:
 	// base image (might be zoomed for unzoomable images)
 	static img_t* get_base_image_size(image_id id);
 
-
 public:
 	static void calc_base_pal_from_night_shift(const int night);
 

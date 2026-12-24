@@ -18,6 +18,7 @@
 
 #define SPECIAL_TRANSPARENT (0x00E7FFFF)
 
+#define MAX_PIX (3)
 
 #if COLOUR_DEPTH == 0
 
@@ -109,9 +110,8 @@ public:
 	enum {
 		IMG_ZOOMABLE = 1,
 		IMG_IS_16BIT = 2,
-		IMG_HAS_PLAYER1_COLOR = 4,
-		IMG_HAS_PLAYER2_COLOR = 8,
-		IMG_HAS_NIGHT_COLOR = 16
+		IMG_HAS_PLAYER_COLOR = 4,
+		IMG_HAS_NIGHT_COLOR = 8
 	};
 
 	// the images in different formats:
@@ -125,15 +125,15 @@ public:
 	scr_coord_val h = 0;  ///< height of data[] image
 	image_id imageid = 0; ///< Graphics renderer image id
 	uint8 flags = 0;      ///< some images may not be zoomed i.e. icons
-	uint32 len[4] = { 0,0,0,0 };         ///< length of data[] in STORED_PIXVAL units
-	STORED_PIXVAL* data[4] = { 0,0,0,0 };///< RLE encoded image data, stored space
+	uint32 len[MAX_PIX] = { 0,0,0 };         ///< length of data[] in STORED_PIXVAL units
+	uint8* data[MAX_PIX] = { 0,0,0 };///< RLE encoded image data, stored space
 
 	void* operator new(size_t) { return ifl.gimme_node(); }
 	void operator delete(void* p) { return ifl.putback_node(p); }
 
 	~image_t()
 	{
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < MAX_PIX; i++) {
 			if (data[i]) {
 				delete[] data[i];
 			}

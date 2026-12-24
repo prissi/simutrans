@@ -44,8 +44,7 @@
     <ProjectName>Simutrans SDL3</ProjectName>
     <VcpkgTriplet Condition="'$(Platform)'=='Win32'">
     </VcpkgTriplet>
-    <VcpkgTriplet Condition="'$(Platform)'=='x64'">
-    </VcpkgTriplet>
+    <VcpkgTriplet Condition="'$(Platform)'=='x64'">x64-windows-static</VcpkgTriplet>
     <VcpkgTriplet Condition="'$(Platform)'=='ARM64'">
     </VcpkgTriplet>
   </PropertyGroup>
@@ -136,8 +135,7 @@
     <VcpkgManifestInstalledBaseDir>$(MSBuildThisFileDirectory)vcpkg_installed_sdl3_mixer\</VcpkgManifestInstalledBaseDir>
   </PropertyGroup>
   <PropertyGroup Label="Vcpkg" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <VcpkgHostTriplet>
-    </VcpkgHostTriplet>
+    <VcpkgHostTriplet>x64-windows-static</VcpkgHostTriplet>
     <VcpkgUseStatic>true</VcpkgUseStatic>
     <VcpkgConfiguration>Release</VcpkgConfiguration>
   </PropertyGroup>

@@ -176,7 +176,7 @@
     <ClCompile>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <Optimization>Disabled</Optimization>
-      <PreprocessorDefinitions>MSG_LEVEL=4;USE_ZSTD;USE_UPNP;COLOUR_DEPTH=16;MULTI_THREAD=1;DEBUG=3;REVISION_FROM_FILE;NOMINMAX;WIN32_LEAN_AND_MEAN;WINVER=_WIN32_WINNT_WIN8</PreprocessorDefinitions>
+      <PreprocessorDefinitions>MSG_LEVEL=4;USE_ZSTD;USE_UPNP;COLOUR_DEPTH=32;MULTI_THREAD=1;DEBUG=3;REVISION_FROM_FILE;NOMINMAX;WIN32_LEAN_AND_MEAN;WINVER=_WIN32_WINNT_WIN8</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <BasicRuntimeChecks>EnableFastChecks</BasicRuntimeChecks>
     </ClCompile>
@@ -239,8 +239,8 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="src\simutrans\display\imagemanager16.cc" />
-    <ClCompile Include="src\simutrans\display\simgraph16.cc" />
+    <ClCompile Include="src\simutrans\display\imagemanager32.cc" />
+    <ClCompile Include="src\simutrans\display\simgraph32.cc" />
     <ClCompile Include="src\simutrans\music\w32_midi.cc" />
     <ClCompile Include="src\simutrans\sound\win32_sound_xa.cc" />
     <ClCompile Include="src\simutrans\sys\clipboard_w32.cc" />

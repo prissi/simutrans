@@ -57,14 +57,14 @@ obj_desc_t *image_reader_t::read_node(FILE *fp, obj_node_info_t &node)
 #else
 		p++; // skip version information
 		desc->len[0] = decode_uint32(p); // len
-		desc->data[0] = new STORED_PIXVAL[desc->len[0]];
+		STORED_PIXVAL *dest = new STORED_PIXVAL[desc->len[0]*2];
+		desc->data[0] = (uint8*)dest;
 		p += 2; // dummys
 		desc->flags = image_t::IMG_IS_16BIT;
 		if (decode_uint8(p)) {
 			desc->flags |= image_t::IMG_ZOOMABLE;
 		}
 
-		uint16* dest = desc->data[0];
 		p.seek(12);
 		if (desc->h > 0) {
 			for (uint i = 0; i < desc->len[0]; i++) {
@@ -76,6 +76,7 @@ obj_desc_t *image_reader_t::read_node(FILE *fp, obj_node_info_t &node)
 				*dest++ = data;
 			}
 		}
+		desc->len[0] *= 2;
 #endif
 	}
 	else if(version<=2) {
@@ -89,13 +90,13 @@ obj_desc_t *image_reader_t::read_node(FILE *fp, obj_node_info_t &node)
 		goto adjust_image;
 #else
 		p++; // skip version information
-		desc->len[0] = decode_uint16(p); // len
-		desc->data[0] = new STORED_PIXVAL[desc->len[0]];
+		desc->len[0] = decode_uint16(p)*2; // len
+		desc->data[0] = new uint8[desc->len[0]];
 		desc->flags = image_t::IMG_IS_16BIT;
 		if (decode_uint8(p)) {
 			desc->flags |= image_t::IMG_ZOOMABLE;
 		}
-		p.read_uint16_block(desc->data[0], desc->len[0]);
+		p.read_uint16_block((STORED_PIXVAL *)(desc->data[0]), desc->len[0]/2);
 #endif
 	}
 	else if(version==3) {
@@ -108,13 +109,13 @@ obj_desc_t *image_reader_t::read_node(FILE *fp, obj_node_info_t &node)
 		img_len = (node.size-10)/2; // len
 		goto adjust_image;
 #else
-		desc->len[0] = (node.size - 10) / 2; // len
-		desc->data[0] = new STORED_PIXVAL[desc->len[0]];
+		desc->len[0] = (node.size - 10); // len
+		desc->data[0] = new uint8[desc->len[0]];
 		desc->flags = image_t::IMG_IS_16BIT;
 		if (decode_uint8(p)) {
 			desc->flags |= image_t::IMG_ZOOMABLE;
 		}
-		p.read_uint16_block(desc->data[0], desc->len[0]);
+		p.read_uint16_block((STORED_PIXVAL*)desc->data[0], desc->len[0]/2);
 #endif
 	}
 	else if (version == 4) {
@@ -127,7 +128,7 @@ obj_desc_t *image_reader_t::read_node(FILE *fp, obj_node_info_t &node)
 		for( int i=0;  i<4;  ++i  ) {
 			desc->len[i] = decode_uint32(p);
 			if (desc->len[i] > 0) {
-				desc->data[i] = new STORED_PIXVAL[desc->len[i]];
+				desc->data[i] = new uint8[desc->len[i]];
 				p.read_uint8_block(desc->data[i], desc->len[i]);
 			}
 		}
@@ -156,8 +157,8 @@ adjust_image:
 	if(COLOUR_DEPTH != 0  &&  version<2  &&  desc->h>0) {
 		// find left border
 		uint16 left = 255;
-		uint16 *dest = desc->data[0];
-		uint16 *end  = desc->data[0] + desc->len[0];
+		uint16 *dest = (uint16 *)desc->data[0];
+		uint16 *end  = (uint16 *)(desc->data[0] + desc->len[0]);
 
 		for( uint8 y=0;  y<desc->h;  y++  ) {
 			if (dest >= end) {
@@ -190,17 +191,6 @@ adjust_image:
 			dbg->warning( "image_reader_t::read_node()","left(%i)<x(%i) (may be intended)", left, desc->x );
 		}
 
-		/// No need to check for valid dest pointer here, the code has the same structure as above
-		dest = desc->data[0];
-		for( uint8 y=0;  y<desc->h;  y++  ) {
-			*dest -= left;
-			// skip rest of the line
-			do {
-				dest++;
-				dest += *dest + 1;
-			} while (*dest != 0);
-			dest++; // skip trailing zero
-		}
 	}
 
 	if (desc->len[0] != 0) {
@@ -209,9 +199,6 @@ adjust_image:
 		uint32 adler = adler32(0L, NULL, 0 );
 		// remember len is sizeof(uint16)!
 		uint32 len = desc->len[0];
-		if(desc->flags&image_t::IMG_IS_16BIT) {
-			len *= sizeof(uint16);
-		}
 		adler = adler32(adler, (const Bytef *)(desc->data[0]), len);
 		static inthashtable_tpl<uint32, image_t *> images_adlers;
 		image_t *same = images_adlers.get(adler);
@@ -255,8 +242,8 @@ bool image_reader_t::image_has_valid_data(image_t *image_in) const
 #if COLOUR_DEPTH != 0
 	// for now only check 16 bit images
 	if(image_in->flags&image_t::IMG_IS_16BIT) {
-		STORED_PIXVAL *src = image_in->data[0];
-		STORED_PIXVAL *end = image_in->data[0] + image_in->len[0];
+		STORED_PIXVAL *src = (STORED_PIXVAL * )image_in->data[0];
+		STORED_PIXVAL *end = (STORED_PIXVAL * )(image_in->data[0] + image_in->len[0]);
 
 		for( int y = 0;  y < image_in->h;  ++y  ) {
 			// decode line

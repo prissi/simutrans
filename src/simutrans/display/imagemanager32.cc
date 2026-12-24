@@ -4,9 +4,11 @@
  */
 
 #include <cmath>
+#include <string>
 
 #include "../simtypes.h"
 #include "../simdebug.h"
+#include "../simcolor.h"
 
 #include "../tpl/vector_tpl.h"
 #include "../dataobj/environment.h"
@@ -39,18 +41,18 @@ static pthread_mutex_t recode_img_mutex;
  * The following transparent colors are not in the colortable
  * 0x0x83F3 - 0xFFA1: 3 4 3 RGB transparent colors in 31 transparency levels
  */
-static PIXVAL rgbmap_day_night[RGBMAPSIZE];
+static STORED_PIXVAL rgbmap_day_night[RGBMAPSIZE];
 
 /*
  * same as rgbmap_day_night, but always daytime colors
  */
-static PIXVAL rgbmap_all_day[RGBMAPSIZE];
+static STORED_PIXVAL rgbmap_all_day[RGBMAPSIZE];
 
 /*
  * used by pixel copy functions, is one of rgbmap_day_night
  * rgbmap_all_day
  */
-PIXVAL* rgbmap_current = 0;
+STORED_PIXVAL* rgbmap_current = 0;
 
 
 /*
@@ -58,7 +60,7 @@ PIXVAL* rgbmap_current = 0;
  * to actual output format - day&night mode
  * 16 sets of 16 colors
  */
-static PIXVAL specialcolormap_day_night[256];
+static STORED_PIXVAL specialcolormap_day_night[256];
 
 
 /*
@@ -66,14 +68,14 @@ static PIXVAL specialcolormap_day_night[256];
  * to actual output format - all day mode
  * 16 sets of 16 colors
  */
-PIXVAL specialcolormap_all_day[256];
+STORED_PIXVAL specialcolormap_all_day[256];
 
 
 #define TRANSPARENT_RUN (0x8000u)
 
-#define PIXVAL_SPECIAL_COLOR_START (0x8000)
-#define PIXVAL_TRANSPARENT_START (0x8020+(31*31))
-#define PIXVAL_TRANSPARENT_END (0x8020+(16*31)+(0x3FF*31))
+#define STORED_PIXVAL_SPECIAL_COLOR_START (0x8000)
+#define STORED_PIXVAL_TRANSPARENT_START (0x8020+(31*31))
+#define STORED_PIXVAL_TRANSPARENT_END (0x8020+(16*31)+(0x3FF*31))
 
 static int light_level = 0;
 
@@ -133,7 +135,7 @@ void activate_player_color(sint8 player_nr, bool daynight)
 	}
 }
 
-inline static PIXVAL rgb_to_pixval(rgb888_t col)
+inline static STORED_PIXVAL rgb_to_STORED_PIXVAL(rgb888_t col)
 {
 	return ((col.r & 0xF8) << 8) | ((col.g & 0xFC) << 3) | (col.b >> 3);
 }
@@ -173,7 +175,7 @@ void imagemanager_t::calc_base_pal_from_night_shift(const int night)
 		G = (int)(G * RG_night_multiplier);
 		B = (int)(B * B_night_multiplier);
 
-		rgbmap_day_night[i] = rgb_to_pixval({ (uint8)R, (uint8)G, (uint8)B });
+		rgbmap_day_night[i] = rgb_to_STORED_PIXVAL({ (uint8)R, (uint8)G, (uint8)B });
 	}
 
 	// again the same but for transparent colors
@@ -189,7 +191,7 @@ void imagemanager_t::calc_base_pal_from_night_shift(const int night)
 		G = (int)(G * RG_night_multiplier);
 		B = (int)(B * B_night_multiplier);
 #endif
-		PIXVAL color = rgb_to_pixval({ (uint8)R, (uint8)G, (uint8)B });
+		STORED_PIXVAL color = rgb_to_STORED_PIXVAL({ (uint8)R, (uint8)G, (uint8)B });
 		rgbmap_day_night[0x8000 + MAX_PLAYER_COUNT + LIGHT_COUNT + i] = color;
 	}
 
@@ -199,12 +201,12 @@ void imagemanager_t::calc_base_pal_from_night_shift(const int night)
 		const int G = (int)(special_pal[i].g * RG_night_multiplier);
 		const int B = (int)(special_pal[i].b * B_night_multiplier);
 
-		specialcolormap_day_night[i] = rgb_to_pixval({ (uint8)R, (uint8)G, (uint8)B });
+		specialcolormap_day_night[i] = rgb_to_STORED_PIXVAL({ (uint8)R, (uint8)G, (uint8)B });
 	}
 
 	// special light colors (actually, only non-darkening greys should be used)
 	for (i = 0; i < LIGHT_COUNT; i++) {
-		specialcolormap_day_night[SPECIAL_COLOR_COUNT + i] = rgb_to_pixval(display_day_lights[i]);
+		specialcolormap_day_night[SPECIAL_COLOR_COUNT + i] = rgb_to_STORED_PIXVAL(display_day_lights[i]);
 	}
 
 	// init with black for forbidden colors
@@ -233,7 +235,7 @@ void imagemanager_t::calc_base_pal_from_night_shift(const int night)
 		const int G = (day_G * day + night_G * night2) >> 2;
 		const int B = (day_B * day + night_B * night2) >> 2;
 
-		PIXVAL color = rgb_to_pixval({ (uint8)max(R,0), (uint8)max(G,0), (uint8)max(B,0) });
+		STORED_PIXVAL color = rgb_to_STORED_PIXVAL({ (uint8)max(R,0), (uint8)max(G,0), (uint8)max(B,0) });
 		rgbmap_day_night[0x8000 + MAX_PLAYER_COUNT + i] = color;
 	}
 
@@ -254,7 +256,7 @@ void imagemanager_t::set_player_color_scheme(const int player, const uint8 col1,
 		if (player == player_day || player == player_night) {
 			// and recalculate map (and save it)
 			calc_base_pal_from_night_shift(0);
-			memcpy(rgbmap_all_day, rgbmap_day_night, RGBMAPSIZE * sizeof(PIXVAL));
+			memcpy(rgbmap_all_day, rgbmap_day_night, RGBMAPSIZE * sizeof(STORED_PIXVAL));
 			if (night_shift != 0) {
 				calc_base_pal_from_night_shift(night_shift);
 			}
@@ -295,18 +297,18 @@ struct imd {
 	// since only few images have actually player color, we save some byte ...
 	// this contained the cached recoded images
 	union {
-		PIXVAL** player_data;
-		PIXVAL *recoded_data;
+		uint8** player_data;
+		uint8 *recoded_data;
 	};
 
 	// all daylight unzoomed variants
 	union {
-		PIXVAL** base_player_data;
-		PIXVAL* base_recoded_data;
+		uint8** base_player_data;
+		uint8* base_recoded_data;
 	};
 
-	STORED_PIXVAL* zoom_data[4]; // zoomed original data, stored space
-	uint32 zoom_len[4];    // current zoom image data size (used for allocation purposes only)
+	uint8* zoom_data[MAX_PIX]; // zoomed original data, stored space
+	uint32 zoom_len[MAX_PIX];    // current zoom image data size (used for allocation purposes only)
 
 	const image_t* node; // original image data
 };
@@ -315,7 +317,7 @@ vector_tpl<imd> images;
 static bool image_manager_ready = false;
 
 
-PIXVAL pixval_to_rgb343(PIXVAL rgb)
+STORED_PIXVAL STORED_PIXVAL_to_rgb343(STORED_PIXVAL rgb)
 {
 	//         msb          lsb
 	// rgb555: xrrrrrgggggbbbbb
@@ -332,7 +334,7 @@ PIXVAL pixval_to_rgb343(PIXVAL rgb)
 /**
  * Convert a certain image data to actual output data
  */
-static void recode_img_src_target(scr_coord_val h, PIXVAL* src, PIXVAL* target)
+static void recode_img_src_target(scr_coord_val h, STORED_PIXVAL* src, STORED_PIXVAL* target)
 {
 	if (h > 0) {
 		do {
@@ -347,9 +349,9 @@ static void recode_img_src_target(scr_coord_val h, PIXVAL* src, PIXVAL* target)
 						if (*src < 0x8020 + (31 * 16)) {
 							// expand transparent player color
 							const uint8 alpha = (*src - 0x8020) % 31;
-							const PIXVAL colour = rgbmap_current[(*src - 0x8020) / 31 + 0x8000];
+							const STORED_PIXVAL colour = rgbmap_current[(*src - 0x8020) / 31 + 0x8000];
 
-							*target++ = 0x8020 + 31 * 31 + pixval_to_rgb343(colour) * 31 + alpha;
+							*target++ = 0x8020 + 31 * 31 + STORED_PIXVAL_to_rgb343(colour) * 31 + alpha;
 							src++;
 						}
 						else {
@@ -387,26 +389,39 @@ static void recode_img16(const image_id n, const sint8 player_nr)
 	}
 #endif
 	if (im.recode_flags & FLAG_HAS_PLAYER_COLOR  &&  im.player_data == NULL) {
-		im.player_data = (PIXVAL**)MALLOCN(PIXVAL*, MAX_PLAYER_COUNT);
-		memset(im.player_data, 0, sizeof(PIXVAL*) * MAX_PLAYER_COUNT);
+		im.player_data = MALLOCN(uint8*, MAX_PLAYER_COUNT);
+		memset(im.player_data, 0, sizeof(uint8*) * MAX_PLAYER_COUNT);
 	}
 
-	PIXVAL* src = im.zoom_data[0] ? im.zoom_data[0] : im.node->data[0];
-	PIXVAL* &dest = (im.recode_flags&FLAG_HAS_PLAYER_COLOR) ? im.player_data[player_nr] : im.recoded_data;
+	STORED_PIXVAL* src = (STORED_PIXVAL*)(im.zoom_data[0] ? im.zoom_data[0] : im.node->data[0]);
+	uint8* &dest = (im.recode_flags&FLAG_HAS_PLAYER_COLOR) ? im.player_data[player_nr] : im.recoded_data;
 	if (dest == NULL) {
-		dest = MALLOCN(PIXVAL, im.zoom_data[0] ? im.zoom_len[0] : im.node->len[0]);
+		dest = MALLOCN(uint8, im.zoom_data[0] ? im.zoom_len[0] : im.node->len[0]);
 	}
 	// contains now the player color ...
 	activate_player_color(player_nr, true);
-	recode_img_src_target(im.img.h, src, dest);
+	recode_img_src_target(im.img.h, src, (STORED_PIXVAL*)dest);
 	im.player_flags &= ~(1 << player_nr);
 #ifdef MULTI_THREAD
 	pthread_mutex_unlock(&recode_img_mutex);
 #endif
 }
 
+
+void recode_img(const image_id n, const sint8 player_nr)
+{
+	imd& img = images[n];
+	if (img.node->flags & image_t::IMG_IS_16BIT) {
+		// this may need rezoom handling
+		recode_img16(n, player_nr);
+		return;
+	}
+	return;
+}
+
+
 // recode base img to daylight colors
-static void recode_base_img(const image_id n, const sint8 player_nr)
+static void recode_base_img16(const image_id n, const sint8 player_nr)
 {
 	// may this image be zoomed
 	imd& im = images[n];
@@ -420,24 +435,37 @@ static void recode_base_img(const image_id n, const sint8 player_nr)
 #endif
 	bool use_multiplayer = im.recode_flags & FLAG_HAS_PLAYER_COLOR;
 	if (use_multiplayer && im.base_player_data == NULL) {
-		im.base_player_data = (PIXVAL**)MALLOCN(PIXVAL*, MAX_PLAYER_COUNT);
-		memset(im.base_player_data, 0, sizeof(PIXVAL*) * MAX_PLAYER_COUNT);
+		im.base_player_data = MALLOCN(uint8*, MAX_PLAYER_COUNT);
+		memset(im.base_player_data, 0, sizeof(uint8*) * MAX_PLAYER_COUNT);
 	}
 	bool use_zoomed = im.zoom_data[0] && !(im.recode_flags & FLAG_ZOOMABLE);	// zoomed as base!
-	PIXVAL* src = use_zoomed ? im.zoom_data[0] : im.node->data[0];
+	uint8* src = use_zoomed ? im.zoom_data[0] : im.node->data[0];
 	sint16 h = use_zoomed ? im.img.h : im.base.h;
 	uint32 len = use_zoomed ? im.zoom_len[0] : im.node->len[0];
-	PIXVAL*& dest = use_multiplayer ? im.base_player_data[player_nr] : im.base_recoded_data;
+	uint8 *& dest = use_multiplayer ? im.base_player_data[player_nr] : im.base_recoded_data;
 	if (dest == NULL) {
-		dest = MALLOCN(PIXVAL, len);
+		dest = MALLOCN(uint8, len/2);
 	}
 	// contains now the player color for day ...
 	activate_player_color(player_nr, false);
-	recode_img_src_target(h, src, dest);
+	recode_img_src_target(h, (STORED_PIXVAL *)src, (STORED_PIXVAL *)dest);
 	im.base_player_flags &= ~(1 << player_nr);
 #ifdef MULTI_THREAD
 	pthread_mutex_unlock(&recode_img_mutex);
 #endif
+}
+
+
+// recode base img to daylight colors
+static void recode_base_img(const image_id n, const sint8 player_nr)
+{
+	imd& img = images[n];
+	if (img.node->flags & image_t::IMG_IS_16BIT) {
+		// this may need rezoom handling
+		recode_base_img16(n, player_nr);
+		return;
+	}
+	return;
 }
 
 
@@ -455,24 +483,24 @@ static void recode_base_img(const image_id n, const sint8 player_nr)
  * Static buffers for rezoom_img()
  */
 static uint8* rezoom_baseimage[MAX_THREADS];
-static PIXVAL* rezoom_baseimage2[MAX_THREADS];
+static STORED_PIXVAL* rezoom_baseimage2[MAX_THREADS];
 static size_t rezoom_size[MAX_THREADS];
 
 
-// recode 4*bytes into PIXVAL
-PIXVAL inline compress_pixel(uint8* p)
+// recode 4*bytes into STORED_PIXVAL
+STORED_PIXVAL inline compress_pixel(uint8* p)
 {
 	return (((p[0] == 1 ? 0x8000 : 0) | p[1]) + (((uint16)p[2]) << 5) + (((uint16)p[3]) << 10));
 }
 
-// recode 4*bytes into PIXVAL, respect transparency
-PIXVAL inline compress_pixel_transparent(uint8* p)
+// recode 4*bytes into STORED_PIXVAL, respect transparency
+STORED_PIXVAL inline compress_pixel_transparent(uint8* p)
 {
 	return p[0] == 255 ? 0x73FE : compress_pixel(p);
 }
 
 // zoom-in pixel taking color of above/below and transparency of diagonal neighbor into account
-PIXVAL inline zoomin_pixel(uint8* p, uint8* pab, uint8* prl, uint8* pdia)
+STORED_PIXVAL inline zoomin_pixel(uint8* p, uint8* pab, uint8* prl, uint8* pdia)
 {
 	if (p[0] == 255) {
 		if ((pab[0] | prl[0] | pdia[0]) == 255) {
@@ -565,18 +593,18 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 
 		// now we want to downsize the image
 		// just divide the sizes
-		img.img.x = (img.base.x * g_simgraph16.zoom_num[zoom_factor]) / g_simgraph16.zoom_den[zoom_factor];
-		img.img.y = (img.base.y * g_simgraph16.zoom_num[zoom_factor]) / g_simgraph16.zoom_den[zoom_factor];
-		img.img.w = (img.base.w * g_simgraph16.zoom_num[zoom_factor]) / g_simgraph16.zoom_den[zoom_factor];
-		img.img.h = (img.base.h * g_simgraph16.zoom_num[zoom_factor]) / g_simgraph16.zoom_den[zoom_factor];
+		img.img.x = (img.base.x * g_simgraph32.zoom_num[zoom_factor]) / g_simgraph32.zoom_den[zoom_factor];
+		img.img.y = (img.base.y * g_simgraph32.zoom_num[zoom_factor]) / g_simgraph32.zoom_den[zoom_factor];
+		img.img.w = (img.base.w * g_simgraph32.zoom_num[zoom_factor]) / g_simgraph32.zoom_den[zoom_factor];
+		img.img.h = (img.base.h * g_simgraph32.zoom_num[zoom_factor]) / g_simgraph32.zoom_den[zoom_factor];
 
 		if (img.img.h > 0 && img.img.w > 0) {
 			// just recalculate the image in the new size
-			PIXVAL* src = img.node->data[0];
-			PIXVAL* dest = NULL;
+			STORED_PIXVAL* src = (STORED_PIXVAL *)img.node->data[0];
+			STORED_PIXVAL* dest = NULL;
 			// embed the baseimage in an image with margin ~ remainder
-			const sint16 x_rem = (img.base.x * g_simgraph16.zoom_num[zoom_factor]) % g_simgraph16.zoom_den[zoom_factor];
-			const sint16 y_rem = (img.base.y * g_simgraph16.zoom_num[zoom_factor]) % g_simgraph16.zoom_den[zoom_factor];
+			const sint16 x_rem = (img.base.x * g_simgraph32.zoom_num[zoom_factor]) % g_simgraph32.zoom_den[zoom_factor];
+			const sint16 y_rem = (img.base.y * g_simgraph32.zoom_num[zoom_factor]) % g_simgraph32.zoom_den[zoom_factor];
 			const sint16 xl_margin = max(x_rem, 0);
 			const sint16 xr_margin = max(-x_rem, 0);
 			const sint16 yl_margin = max(y_rem, 0);
@@ -584,10 +612,10 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 			// baseimage top-left  corner is at (xl_margin, yl_margin)
 			// ...       low-right corner is at (xr_margin, yr_margin)
 
-			sint32 orgzoomwidth = ((img.base.w + g_simgraph16.zoom_den[zoom_factor] - 1) / g_simgraph16.zoom_den[zoom_factor]) * g_simgraph16.zoom_den[zoom_factor];
-			sint32 newzoomwidth = (orgzoomwidth * g_simgraph16.zoom_num[zoom_factor]) / g_simgraph16.zoom_den[zoom_factor];
-			sint32 orgzoomheight = ((img.base.h + g_simgraph16.zoom_den[zoom_factor] - 1) / g_simgraph16.zoom_den[zoom_factor]) * g_simgraph16.zoom_den[zoom_factor];
-			sint32 newzoomheight = (orgzoomheight * g_simgraph16.zoom_num[zoom_factor]) / g_simgraph16.zoom_den[zoom_factor];
+			sint32 orgzoomwidth = ((img.base.w + g_simgraph32.zoom_den[zoom_factor] - 1) / g_simgraph32.zoom_den[zoom_factor]) * g_simgraph32.zoom_den[zoom_factor];
+			sint32 newzoomwidth = (orgzoomwidth * g_simgraph32.zoom_num[zoom_factor]) / g_simgraph32.zoom_den[zoom_factor];
+			sint32 orgzoomheight = ((img.base.h + g_simgraph32.zoom_den[zoom_factor] - 1) / g_simgraph32.zoom_den[zoom_factor]) * g_simgraph32.zoom_den[zoom_factor];
+			sint32 newzoomheight = (orgzoomheight * g_simgraph32.zoom_num[zoom_factor]) / g_simgraph32.zoom_den[zoom_factor];
 
 			// we will unpack, re-sample, pack it
 
@@ -601,7 +629,7 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 			// We end with an over sized buffer for the normal usage, but since it's re-used for all re-zooms,
 			// it's not performance critical and we are safe from all possible inputs.
 
-			size_t new_size = (((newzoomwidth * 3) / 2) + 1 + 2) * newzoomheight * sizeof(PIXVAL);
+			size_t new_size = (((newzoomwidth * 3) / 2) + 1 + 2) * newzoomheight * sizeof(STORED_PIXVAL);
 			size_t unpack_size = (xl_margin + orgzoomwidth + xr_margin) * (yl_margin + orgzoomheight + yr_margin) * 4;
 			if (unpack_size > new_size) {
 				new_size = unpack_size;
@@ -612,7 +640,7 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 				free(rezoom_baseimage[n % env_t::num_threads]);
 				rezoom_size[n % env_t::num_threads] = new_size;
 				rezoom_baseimage[n % env_t::num_threads] = MALLOCN(uint8, new_size);
-				rezoom_baseimage2[n % env_t::num_threads] = reinterpret_cast<PIXVAL*>(MALLOCN(uint8, new_size));
+				rezoom_baseimage2[n % env_t::num_threads] = reinterpret_cast<STORED_PIXVAL*>(MALLOCN(uint8, new_size));
 			}
 			memset(rezoom_baseimage[n % env_t::num_threads], 255, new_size); // fill with invalid data to mark transparent regions
 
@@ -634,7 +662,7 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 					runlen = (*src++) & ~TRANSPARENT_RUN;
 					while (runlen--) {
 						// get rgb components
-						PIXVAL s = *src++;
+						STORED_PIXVAL s = *src++;
 						*p++ = (s >> 15);
 						*p++ = (s & 31);
 						s >>= 5;
@@ -648,14 +676,14 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 
 			// now we have the image, we do a repack then
 			dest = rezoom_baseimage2[n % env_t::num_threads];
-			switch (g_simgraph16.zoom_den[zoom_factor]) {
+			switch (g_simgraph32.zoom_den[zoom_factor]) {
 			case 1: {
-				assert(g_simgraph16.zoom_num[zoom_factor] == 2);
+				assert(g_simgraph32.zoom_num[zoom_factor] == 2);
 
 				// first half row - just copy values, do not fiddle with neighbor colors
 				uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff;
 				for (sint16 x = 0; x < orgzoomwidth; x++) {
-					PIXVAL c1 = compress_pixel_transparent(p1 + (x * 4));
+					STORED_PIXVAL c1 = compress_pixel_transparent(p1 + (x * 4));
 					// now set the pixel ...
 					dest[x * 2] = c1;
 					dest[x * 2 + 1] = c1;
@@ -698,7 +726,7 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 				// last half row - just copy values, do not fiddle with neighbor colors
 				p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + (orgzoomheight - 1) * (basewidth * 4);
 				for (sint16 x = 0; x < orgzoomwidth; x++) {
-					PIXVAL c1 = compress_pixel_transparent(p1 + (x * 4));
+					STORED_PIXVAL c1 = compress_pixel_transparent(p1 + (x * 4));
 					// now set the pixel ...
 					dest[x * 2] = c1;
 					dest[x * 2 + 1] = c1;
@@ -707,13 +735,13 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 			}
 			case 2:
 				for (sint16 y = 0; y < newzoomheight; y++) {
-					uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 0 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-					uint8* p2 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 1 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 0 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p2 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 1 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
 					for (sint16 x = 0; x < newzoomwidth; x++) {
 						uint8 valid = 0;
 						uint8 r = 0, g = 0, b = 0;
-						sint16 xreal1 = ((x * g_simgraph16.zoom_den[zoom_factor] + 0 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-						sint16 xreal2 = ((x * g_simgraph16.zoom_den[zoom_factor] + 1 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
+						sint16 xreal1 = ((x * g_simgraph32.zoom_den[zoom_factor] + 0 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
+						sint16 xreal2 = ((x * g_simgraph32.zoom_den[zoom_factor] + 1 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
 						SumSubpixel(p1 + xreal1);
 						SumSubpixel(p1 + xreal2);
 						SumSubpixel(p2 + xreal1);
@@ -732,15 +760,15 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 				break;
 			case 3:
 				for (sint16 y = 0; y < newzoomheight; y++) {
-					uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 0 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-					uint8* p2 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 1 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-					uint8* p3 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 2 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 0 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p2 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 1 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p3 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 2 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
 					for (sint16 x = 0; x < newzoomwidth; x++) {
 						uint8 valid = 0;
 						uint16 r = 0, g = 0, b = 0;
-						sint16 xreal1 = ((x * g_simgraph16.zoom_den[zoom_factor] + 0 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-						sint16 xreal2 = ((x * g_simgraph16.zoom_den[zoom_factor] + 1 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-						sint16 xreal3 = ((x * g_simgraph16.zoom_den[zoom_factor] + 2 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
+						sint16 xreal1 = ((x * g_simgraph32.zoom_den[zoom_factor] + 0 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
+						sint16 xreal2 = ((x * g_simgraph32.zoom_den[zoom_factor] + 1 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
+						sint16 xreal3 = ((x * g_simgraph32.zoom_den[zoom_factor] + 2 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
 						SumSubpixel(p1 + xreal1);
 						SumSubpixel(p1 + xreal2);
 						SumSubpixel(p1 + xreal3);
@@ -764,17 +792,17 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 				break;
 			case 4:
 				for (sint16 y = 0; y < newzoomheight; y++) {
-					uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 0 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-					uint8* p2 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 1 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-					uint8* p3 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 2 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-					uint8* p4 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 3 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 0 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p2 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 1 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p3 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 2 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p4 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 3 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
 					for (sint16 x = 0; x < newzoomwidth; x++) {
 						uint8 valid = 0;
 						uint16 r = 0, g = 0, b = 0;
-						sint16 xreal1 = ((x * g_simgraph16.zoom_den[zoom_factor] + 0 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-						sint16 xreal2 = ((x * g_simgraph16.zoom_den[zoom_factor] + 1 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-						sint16 xreal3 = ((x * g_simgraph16.zoom_den[zoom_factor] + 2 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-						sint16 xreal4 = ((x * g_simgraph16.zoom_den[zoom_factor] + 3 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
+						sint16 xreal1 = ((x * g_simgraph32.zoom_den[zoom_factor] + 0 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
+						sint16 xreal2 = ((x * g_simgraph32.zoom_den[zoom_factor] + 1 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
+						sint16 xreal3 = ((x * g_simgraph32.zoom_den[zoom_factor] + 2 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
+						sint16 xreal4 = ((x * g_simgraph32.zoom_den[zoom_factor] + 3 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
 						SumSubpixel(p1 + xreal1);
 						SumSubpixel(p1 + xreal2);
 						SumSubpixel(p1 + xreal3);
@@ -805,25 +833,25 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 				break;
 			case 8:
 				for (sint16 y = 0; y < newzoomheight; y++) {
-					uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 0 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-					uint8* p2 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 1 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-					uint8* p3 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 2 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-					uint8* p4 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 3 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-					uint8* p5 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 4 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-					uint8* p6 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 5 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-					uint8* p7 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 6 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-					uint8* p8 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 7 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 0 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p2 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 1 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p3 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 2 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p4 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 3 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p5 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 4 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p6 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 5 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p7 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 6 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
+					uint8* p8 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph32.zoom_den[zoom_factor] + 7 - y_rem) / g_simgraph32.zoom_num[zoom_factor]) * (basewidth * 4);
 					for (sint16 x = 0; x < newzoomwidth; x++) {
 						uint8 valid = 0;
 						uint16 r = 0, g = 0, b = 0;
-						sint16 xreal1 = ((x * g_simgraph16.zoom_den[zoom_factor] + 0 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-						sint16 xreal2 = ((x * g_simgraph16.zoom_den[zoom_factor] + 1 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-						sint16 xreal3 = ((x * g_simgraph16.zoom_den[zoom_factor] + 2 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-						sint16 xreal4 = ((x * g_simgraph16.zoom_den[zoom_factor] + 3 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-						sint16 xreal5 = ((x * g_simgraph16.zoom_den[zoom_factor] + 4 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-						sint16 xreal6 = ((x * g_simgraph16.zoom_den[zoom_factor] + 5 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-						sint16 xreal7 = ((x * g_simgraph16.zoom_den[zoom_factor] + 6 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-						sint16 xreal8 = ((x * g_simgraph16.zoom_den[zoom_factor] + 7 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
+						sint16 xreal1 = ((x * g_simgraph32.zoom_den[zoom_factor] + 0 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
+						sint16 xreal2 = ((x * g_simgraph32.zoom_den[zoom_factor] + 1 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
+						sint16 xreal3 = ((x * g_simgraph32.zoom_den[zoom_factor] + 2 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
+						sint16 xreal4 = ((x * g_simgraph32.zoom_den[zoom_factor] + 3 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
+						sint16 xreal5 = ((x * g_simgraph32.zoom_den[zoom_factor] + 4 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
+						sint16 xreal6 = ((x * g_simgraph32.zoom_den[zoom_factor] + 5 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
+						sint16 xreal7 = ((x * g_simgraph32.zoom_den[zoom_factor] + 6 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
+						sint16 xreal8 = ((x * g_simgraph32.zoom_den[zoom_factor] + 7 - x_rem) / g_simgraph32.zoom_num[zoom_factor]) * 4;
 						SumSubpixel(p1 + xreal1);
 						SumSubpixel(p1 + xreal2);
 						SumSubpixel(p1 + xreal3);
@@ -904,10 +932,10 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 			}
 
 			// now encode the image again
-			dest = reinterpret_cast<PIXVAL*>(rezoom_baseimage[n % env_t::num_threads]);
+			dest = reinterpret_cast<STORED_PIXVAL*>(rezoom_baseimage[n % env_t::num_threads]);
 			for (sint16 y = 0; y < newzoomheight; y++) {
-				PIXVAL* line = ((PIXVAL*)rezoom_baseimage2[n % env_t::num_threads]) + (y * newzoomwidth);
-				PIXVAL count;
+				STORED_PIXVAL* line = ((STORED_PIXVAL*)rezoom_baseimage2[n % env_t::num_threads]) + (y * newzoomwidth);
+				STORED_PIXVAL count;
 				sint16 x = 0;
 				uint16 clear_colored_run_pair_count = 0;
 
@@ -922,8 +950,8 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 					// copy for non-transparent
 					count = 0;
 					while (x < newzoomwidth && line[x] != 0x73FE) {
-						PIXVAL pixval = line[x++];
-						if (pixval >= 0x8020 && !has_alpha) {
+						STORED_PIXVAL STORED_PIXVAL = line[x++];
+						if (STORED_PIXVAL >= 0x8020 && !has_alpha) {
 							if (count) {
 								*dest++ = count;
 								dest += count;
@@ -932,7 +960,7 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 							}
 							has_alpha = TRANSPARENT_RUN;
 						}
-						else if (pixval < 0x8020 && has_alpha) {
+						else if (STORED_PIXVAL < 0x8020 && has_alpha) {
 							if (count) {
 								*dest++ = count + TRANSPARENT_RUN;
 								dest += count;
@@ -942,7 +970,7 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 							has_alpha = 0;
 						}
 						count++;
-						dest[count] = pixval;
+						dest[count] = STORED_PIXVAL;
 					}
 
 					/*
@@ -967,10 +995,10 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 			img.img.h = newzoomheight;
 			if (newzoomheight > 0) {
 				const size_t zoom_len = (size_t)(((uint8*)dest) - ((uint8*)rezoom_baseimage[n % env_t::num_threads]));
-				img.zoom_len = (uint32)(zoom_len / sizeof(PIXVAL));
-				img.zoom_data[0] = MALLOCN(PIXVAL, img.zoom_len[0]);
+				img.zoom_len[0] = zoom_len;
+				img.zoom_data[0] = MALLOCN(uint8, zoom_len);
 				assert(img.zoom_data[0]);
-				memcpy(img.zoom_data[0], rezoom_baseimage[n % env_t::num_threads], zoom_len[0]);
+				memcpy(img.zoom_data[0], rezoom_baseimage[n % env_t::num_threads], zoom_len);
 			}
 		}
 		else {
@@ -996,7 +1024,7 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
  * Uses averages of all sampled points to get the "real" value
  * Blurs a bit
  */
-static void rezoom_img32(const image_id n, const uint8 zoom_factor)
+static void rezoom_img(const image_id n, const uint8 zoom_factor)
 {
 	imd& img = images[n];
 
@@ -1005,489 +1033,13 @@ static void rezoom_img32(const image_id n, const uint8 zoom_factor)
 		return;
 	}
 
-	if (img.img->flags & image_t::IMG_IS_16BIT) {
+	if (img.node->flags & image_t::IMG_IS_16BIT) {
 		// this may need rezoom handling
 		rezoom_img16(n, zoom_factor);
 		return;
 	}
 
-	img.zoom_factor = zoom_factor;
-	// may this image be zoomed
-	if (img.base.h > 0) {
-#ifdef MULTI_THREAD
-		pthread_mutex_lock(&rezoom_img_mutex[n % env_t::num_threads]);
-		if ((img.recode_flags & FLAG_REZOOM) == 0) {
-			// other routine did already the re-zooming ...
-			pthread_mutex_unlock(&rezoom_img_mutex[n % env_t::num_threads]);
-			return;
-		}
-#endif
-
-		for( int idx=0; idx<4; idx++) {
-
-			//  we recalculate the len (since it may be larger than before)
-			// thus we have to free the old caches
-			if (img.zoom_data != NULL) {
-					if (img.zoom_data[i] != NULL) {
-						free(img.zoom_data[i]);
-						img.zoom_data[i] = NULL;
-						imgzoom.len[i] = 0;
-					}
-				}
-			}
-			// free all cached recoded data if there are
-			if (img.player_data) {
-				if (img.recode_flags & FLAG_HAS_PLAYER_COLOR) {
-					for (uint8 i = 0; i < MAX_PLAYER_COUNT; i++) {
-						if (img.player_data[i] != NULL) {
-							free(img.player_data[i]);
-							img.player_data[i] = NULL;
-							imgzoom.len[i] = 0;
-						}
-					}
-				}
-				else {
-					free(img.recoded_data);
-					img.recoded_data = NULL;
-				}
-			}
-			// just restore original size?
-			if (zoom_factor == ZOOM_NEUTRAL) {
-				// this we can do be a simple copy ...
-				img.img.x = img.base.x;
-				img.img.w = img.base.w;
-				img.img.y = img.base.y;
-				img.img.h = img.base.h;
-				img.recode_flags &= ~FLAG_REZOOM;
-	#ifdef MULTI_THREAD
-				pthread_mutex_unlock(&rezoom_img_mutex[n % env_t::num_threads]);
-	#endif
-				return;
-			}
-
-			// now we want to downsize the image
-			// just divide the sizes
-			img.img.x = (img.base.x * g_simgraph16.zoom_num[zoom_factor]) / g_simgraph16.zoom_den[zoom_factor];
-			img.img.y = (img.base.y * g_simgraph16.zoom_num[zoom_factor]) / g_simgraph16.zoom_den[zoom_factor];
-			img.img.w = (img.base.w * g_simgraph16.zoom_num[zoom_factor]) / g_simgraph16.zoom_den[zoom_factor];
-			img.img.h = (img.base.h * g_simgraph16.zoom_num[zoom_factor]) / g_simgraph16.zoom_den[zoom_factor];
-
-			if (img.img.h > 0 && img.img.w > 0) {
-				// just recalculate the image in the new size
-				PIXVAL* src = img.node->data[idx];
-				PIXVAL* dest = NULL;
-				// embed the baseimage in an image with margin ~ remainder
-				const sint16 x_rem = (img.base.x * g_simgraph16.zoom_num[zoom_factor]) % g_simgraph16.zoom_den[zoom_factor];
-				const sint16 y_rem = (img.base.y * g_simgraph16.zoom_num[zoom_factor]) % g_simgraph16.zoom_den[zoom_factor];
-				const sint16 xl_margin = max(x_rem, 0);
-				const sint16 xr_margin = max(-x_rem, 0);
-				const sint16 yl_margin = max(y_rem, 0);
-				const sint16 yr_margin = max(-y_rem, 0);
-				// baseimage top-left  corner is at (xl_margin, yl_margin)
-				// ...       low-right corner is at (xr_margin, yr_margin)
-
-				sint32 orgzoomwidth = ((img.base.w + g_simgraph16.zoom_den[zoom_factor] - 1) / g_simgraph16.zoom_den[zoom_factor]) * g_simgraph16.zoom_den[zoom_factor];
-				sint32 newzoomwidth = (orgzoomwidth * g_simgraph16.zoom_num[zoom_factor]) / g_simgraph16.zoom_den[zoom_factor];
-				sint32 orgzoomheight = ((img.base.h + g_simgraph16.zoom_den[zoom_factor] - 1) / g_simgraph16.zoom_den[zoom_factor]) * g_simgraph16.zoom_den[zoom_factor];
-				sint32 newzoomheight = (orgzoomheight * g_simgraph16.zoom_num[zoom_factor]) / g_simgraph16.zoom_den[zoom_factor];
-
-				// we will unpack, re-sample, pack it
-
-				// thus the unpack buffer must at least fit the window => find out maximum size
-				// Note: This value is certainly way bigger than the average size we'll get,
-				// but it's the worst scenario possible, a succession of solid - transparent - solid - transparent
-				// pattern.
-				// This would encode EACH LINE as:
-				// 0x0000 (0 transparent) 0x0001 PIXWORD 0x0001 (every 2 pixels, 3 words) 0x0000 (EOL)
-				// The extra +1 is to make sure we cover divisions with module != 0
-				// We end with an over sized buffer for the normal usage, but since it's re-used for all re-zooms,
-				// it's not performance critical and we are safe from all possible inputs.
-
-				size_t new_size = (((newzoomwidth * 3) / 2) + 1 + 2) * newzoomheight * sizeof(PIXVAL);
-				size_t unpack_size = (xl_margin + orgzoomwidth + xr_margin) * (yl_margin + orgzoomheight + yr_margin) * 4;
-				if (unpack_size > new_size) {
-					new_size = unpack_size;
-				}
-				new_size = ((new_size * 128) + 127) / 128; // enlarge slightly to try and keep buffers on their own cacheline for multithreaded access. A portable aligned_alloc would be better.
-				if (rezoom_size[n % env_t::num_threads] < new_size) {
-					free(rezoom_baseimage2[n % env_t::num_threads]);
-					free(rezoom_baseimage[n % env_t::num_threads]);
-					rezoom_size[n % env_t::num_threads] = new_size;
-					rezoom_baseimage[n % env_t::num_threads] = MALLOCN(uint8, new_size);
-					rezoom_baseimage2[n % env_t::num_threads] = reinterpret_cast<PIXVAL*>(MALLOCN(uint8, new_size));
-				}
-				memset(rezoom_baseimage[n % env_t::num_threads], 255, new_size); // fill with invalid data to mark transparent regions
-
-				// index of top-left corner
-				uint32 baseoff = 4 * (yl_margin * (xl_margin + orgzoomwidth + xr_margin) + xl_margin);
-				sint32 basewidth = xl_margin + orgzoomwidth + xr_margin;
-
-				// now: unpack the image
-				for (sint32 y = 0; y < img.base.h; ++y) {
-					uint16 runlen;
-					uint8* p = rezoom_baseimage[n % env_t::num_threads] + baseoff + y * (basewidth * 4);
-
-					// decode line
-					runlen = *src++;
-					do {
-						// clear run
-						p += (runlen & ~TRANSPARENT_RUN) * 4;
-						// color pixel
-						runlen = (*src++) & ~TRANSPARENT_RUN;
-						while (runlen--) {
-							// get rgb components
-							PIXVAL s = *src++;
-							*p++ = (s >> 15);
-							*p++ = (s & 31);
-							s >>= 5;
-							*p++ = (s & 31);
-							s >>= 5;
-							*p++ = (s & 31);
-						}
-						runlen = *src++;
-					} while (runlen != 0);
-				}
-
-				// now we have the image, we do a repack then
-				dest = rezoom_baseimage2[n % env_t::num_threads];
-				switch (g_simgraph16.zoom_den[zoom_factor]) {
-				case 1: {
-					assert(g_simgraph16.zoom_num[zoom_factor] == 2);
-
-					// first half row - just copy values, do not fiddle with neighbor colors
-					uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff;
-					for (sint16 x = 0; x < orgzoomwidth; x++) {
-						PIXVAL c1 = compress_pixel_transparent(p1 + (x * 4));
-						// now set the pixel ...
-						dest[x * 2] = c1;
-						dest[x * 2 + 1] = c1;
-					}
-					// skip one line
-					dest += newzoomwidth;
-
-					for (sint16 y = 0; y < orgzoomheight - 1; y++) {
-						uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + y * (basewidth * 4);
-						// copy leftmost pixels
-						dest[0] = compress_pixel_transparent(p1);
-						dest[newzoomwidth] = compress_pixel_transparent(p1 + basewidth * 4);
-						for (sint16 x = 0; x < orgzoomwidth - 1; x++) {
-							uint8* px1 = p1 + (x * 4);
-							// pixel at 2,2 in 2x2 superpixel
-							dest[x * 2 + 1] = zoomin_pixel(px1, px1 + 4, px1 + basewidth * 4, px1 + basewidth * 4 + 4);
-
-							// 2x2 superpixel is transparent but original pixel was not
-							// preserve one pixel
-							if (dest[x * 2 + 1] == 0x73FE && px1[0] != 255 && dest[x * 2] == 0x73FE && dest[x * 2 - newzoomwidth] == 0x73FE && dest[x * 2 - newzoomwidth - 1] == 0x73FE) {
-								// preserve one pixel
-								dest[x * 2 + 1] = compress_pixel(px1);
-							}
-
-							// pixel at 2,1 in next 2x2 superpixel
-							dest[x * 2 + 2] = zoomin_pixel(px1 + 4, px1, px1 + basewidth * 4 + 4, px1 + basewidth * 4);
-
-							// pixel at 1,2 in next row 2x2 superpixel
-							dest[x * 2 + newzoomwidth + 1] = zoomin_pixel(px1 + basewidth * 4, px1 + basewidth * 4 + 4, px1, px1 + 4);
-
-							// pixel at 1,1 in next row next 2x2 superpixel
-							dest[x * 2 + newzoomwidth + 2] = zoomin_pixel(px1 + basewidth * 4 + 4, px1 + basewidth * 4, px1 + 4, px1);
-						}
-						// copy rightmost pixels
-						dest[2 * orgzoomwidth - 1] = compress_pixel_transparent(p1 + 4 * (orgzoomwidth - 1));
-						dest[2 * orgzoomwidth + newzoomwidth - 1] = compress_pixel_transparent(p1 + 4 * (orgzoomwidth - 1) + basewidth * 4);
-						// skip two lines
-						dest += 2 * newzoomwidth;
-					}
-					// last half row - just copy values, do not fiddle with neighbor colors
-					p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + (orgzoomheight - 1) * (basewidth * 4);
-					for (sint16 x = 0; x < orgzoomwidth; x++) {
-						PIXVAL c1 = compress_pixel_transparent(p1 + (x * 4));
-						// now set the pixel ...
-						dest[x * 2] = c1;
-						dest[x * 2 + 1] = c1;
-					}
-					break;
-				}
-				case 2:
-					for (sint16 y = 0; y < newzoomheight; y++) {
-						uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 0 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						uint8* p2 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 1 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						for (sint16 x = 0; x < newzoomwidth; x++) {
-							uint8 valid = 0;
-							uint8 r = 0, g = 0, b = 0;
-							sint16 xreal1 = ((x * g_simgraph16.zoom_den[zoom_factor] + 0 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							sint16 xreal2 = ((x * g_simgraph16.zoom_den[zoom_factor] + 1 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							SumSubpixel(p1 + xreal1);
-							SumSubpixel(p1 + xreal2);
-							SumSubpixel(p2 + xreal1);
-							SumSubpixel(p2 + xreal2);
-							if (valid == 0) {
-								*dest++ = 0x73FE;
-							}
-							else if (valid == 255) {
-								*dest++ = (0x8000 | r) + (((uint16)g) << 5) + (((uint16)b) << 10);
-							}
-							else {
-								*dest++ = (r / valid) + (((uint16)(g / valid)) << 5) + (((uint16)(b / valid)) << 10);
-							}
-						}
-					}
-					break;
-				case 3:
-					for (sint16 y = 0; y < newzoomheight; y++) {
-						uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 0 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						uint8* p2 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 1 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						uint8* p3 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 2 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						for (sint16 x = 0; x < newzoomwidth; x++) {
-							uint8 valid = 0;
-							uint16 r = 0, g = 0, b = 0;
-							sint16 xreal1 = ((x * g_simgraph16.zoom_den[zoom_factor] + 0 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							sint16 xreal2 = ((x * g_simgraph16.zoom_den[zoom_factor] + 1 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							sint16 xreal3 = ((x * g_simgraph16.zoom_den[zoom_factor] + 2 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							SumSubpixel(p1 + xreal1);
-							SumSubpixel(p1 + xreal2);
-							SumSubpixel(p1 + xreal3);
-							SumSubpixel(p2 + xreal1);
-							SumSubpixel(p2 + xreal2);
-							SumSubpixel(p2 + xreal3);
-							SumSubpixel(p3 + xreal1);
-							SumSubpixel(p3 + xreal2);
-							SumSubpixel(p3 + xreal3);
-							if (valid == 0) {
-								*dest++ = 0x73FE;
-							}
-							else if (valid == 255) {
-								*dest++ = (0x8000 | r) + (((uint16)g) << 5) + (((uint16)b) << 10);
-							}
-							else {
-								*dest++ = (r / valid) | (((uint16)(g / valid)) << 5) | (((uint16)(b / valid)) << 10);
-							}
-						}
-					}
-					break;
-				case 4:
-					for (sint16 y = 0; y < newzoomheight; y++) {
-						uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 0 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						uint8* p2 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 1 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						uint8* p3 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 2 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						uint8* p4 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 3 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						for (sint16 x = 0; x < newzoomwidth; x++) {
-							uint8 valid = 0;
-							uint16 r = 0, g = 0, b = 0;
-							sint16 xreal1 = ((x * g_simgraph16.zoom_den[zoom_factor] + 0 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							sint16 xreal2 = ((x * g_simgraph16.zoom_den[zoom_factor] + 1 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							sint16 xreal3 = ((x * g_simgraph16.zoom_den[zoom_factor] + 2 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							sint16 xreal4 = ((x * g_simgraph16.zoom_den[zoom_factor] + 3 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							SumSubpixel(p1 + xreal1);
-							SumSubpixel(p1 + xreal2);
-							SumSubpixel(p1 + xreal3);
-							SumSubpixel(p1 + xreal4);
-							SumSubpixel(p2 + xreal1);
-							SumSubpixel(p2 + xreal2);
-							SumSubpixel(p2 + xreal3);
-							SumSubpixel(p2 + xreal4);
-							SumSubpixel(p3 + xreal1);
-							SumSubpixel(p3 + xreal2);
-							SumSubpixel(p3 + xreal3);
-							SumSubpixel(p3 + xreal4);
-							SumSubpixel(p4 + xreal1);
-							SumSubpixel(p4 + xreal2);
-							SumSubpixel(p4 + xreal3);
-							SumSubpixel(p4 + xreal4);
-							if (valid == 0) {
-								*dest++ = 0x73FE;
-							}
-							else if (valid == 255) {
-								*dest++ = (0x8000 | r) + (((uint16)g) << 5) + (((uint16)b) << 10);
-							}
-							else {
-								*dest++ = (r / valid) | (((uint16)(g / valid)) << 5) | (((uint16)(b / valid)) << 10);
-							}
-						}
-					}
-					break;
-				case 8:
-					for (sint16 y = 0; y < newzoomheight; y++) {
-						uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 0 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						uint8* p2 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 1 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						uint8* p3 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 2 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						uint8* p4 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 3 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						uint8* p5 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 4 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						uint8* p6 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 5 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						uint8* p7 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 6 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						uint8* p8 = rezoom_baseimage[n % env_t::num_threads] + baseoff + ((y * g_simgraph16.zoom_den[zoom_factor] + 7 - y_rem) / g_simgraph16.zoom_num[zoom_factor]) * (basewidth * 4);
-						for (sint16 x = 0; x < newzoomwidth; x++) {
-							uint8 valid = 0;
-							uint16 r = 0, g = 0, b = 0;
-							sint16 xreal1 = ((x * g_simgraph16.zoom_den[zoom_factor] + 0 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							sint16 xreal2 = ((x * g_simgraph16.zoom_den[zoom_factor] + 1 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							sint16 xreal3 = ((x * g_simgraph16.zoom_den[zoom_factor] + 2 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							sint16 xreal4 = ((x * g_simgraph16.zoom_den[zoom_factor] + 3 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							sint16 xreal5 = ((x * g_simgraph16.zoom_den[zoom_factor] + 4 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							sint16 xreal6 = ((x * g_simgraph16.zoom_den[zoom_factor] + 5 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							sint16 xreal7 = ((x * g_simgraph16.zoom_den[zoom_factor] + 6 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							sint16 xreal8 = ((x * g_simgraph16.zoom_den[zoom_factor] + 7 - x_rem) / g_simgraph16.zoom_num[zoom_factor]) * 4;
-							SumSubpixel(p1 + xreal1);
-							SumSubpixel(p1 + xreal2);
-							SumSubpixel(p1 + xreal3);
-							SumSubpixel(p1 + xreal4);
-							SumSubpixel(p1 + xreal5);
-							SumSubpixel(p1 + xreal6);
-							SumSubpixel(p1 + xreal7);
-							SumSubpixel(p1 + xreal8);
-							SumSubpixel(p2 + xreal1);
-							SumSubpixel(p2 + xreal2);
-							SumSubpixel(p2 + xreal3);
-							SumSubpixel(p2 + xreal4);
-							SumSubpixel(p2 + xreal5);
-							SumSubpixel(p2 + xreal6);
-							SumSubpixel(p2 + xreal7);
-							SumSubpixel(p2 + xreal8);
-							SumSubpixel(p3 + xreal1);
-							SumSubpixel(p3 + xreal2);
-							SumSubpixel(p3 + xreal3);
-							SumSubpixel(p3 + xreal4);
-							SumSubpixel(p3 + xreal5);
-							SumSubpixel(p3 + xreal6);
-							SumSubpixel(p3 + xreal7);
-							SumSubpixel(p3 + xreal8);
-							SumSubpixel(p4 + xreal1);
-							SumSubpixel(p4 + xreal2);
-							SumSubpixel(p4 + xreal3);
-							SumSubpixel(p4 + xreal4);
-							SumSubpixel(p4 + xreal5);
-							SumSubpixel(p4 + xreal6);
-							SumSubpixel(p4 + xreal7);
-							SumSubpixel(p4 + xreal8);
-							SumSubpixel(p5 + xreal1);
-							SumSubpixel(p5 + xreal2);
-							SumSubpixel(p5 + xreal3);
-							SumSubpixel(p5 + xreal4);
-							SumSubpixel(p5 + xreal5);
-							SumSubpixel(p5 + xreal6);
-							SumSubpixel(p5 + xreal7);
-							SumSubpixel(p5 + xreal8);
-							SumSubpixel(p6 + xreal1);
-							SumSubpixel(p6 + xreal2);
-							SumSubpixel(p6 + xreal3);
-							SumSubpixel(p6 + xreal4);
-							SumSubpixel(p6 + xreal5);
-							SumSubpixel(p6 + xreal6);
-							SumSubpixel(p6 + xreal7);
-							SumSubpixel(p6 + xreal8);
-							SumSubpixel(p7 + xreal1);
-							SumSubpixel(p7 + xreal2);
-							SumSubpixel(p7 + xreal3);
-							SumSubpixel(p7 + xreal4);
-							SumSubpixel(p7 + xreal5);
-							SumSubpixel(p7 + xreal6);
-							SumSubpixel(p7 + xreal7);
-							SumSubpixel(p7 + xreal8);
-							SumSubpixel(p8 + xreal1);
-							SumSubpixel(p8 + xreal2);
-							SumSubpixel(p8 + xreal3);
-							SumSubpixel(p8 + xreal4);
-							SumSubpixel(p8 + xreal5);
-							SumSubpixel(p8 + xreal6);
-							SumSubpixel(p8 + xreal7);
-							SumSubpixel(p8 + xreal8);
-							if (valid == 0) {
-								*dest++ = 0x73FE;
-							}
-							else if (valid == 255) {
-								*dest++ = (0x8000 | r) + (((uint16)g) << 5) + (((uint16)b) << 10);
-							}
-							else {
-								*dest++ = (r / valid) | (((uint16)(g / valid)) << 5) | (((uint16)(b / valid)) << 10);
-							}
-						}
-					}
-					break;
-				default: assert(0);
-				}
-
-				// now encode the image again
-				dest = reinterpret_cast<PIXVAL*>(rezoom_baseimage[n % env_t::num_threads]);
-				for (sint16 y = 0; y < newzoomheight; y++) {
-					PIXVAL* line = ((PIXVAL*)rezoom_baseimage2[n % env_t::num_threads]) + (y * newzoomwidth);
-					PIXVAL count;
-					sint16 x = 0;
-					uint16 clear_colored_run_pair_count = 0;
-
-					do {
-						// check length of transparent pixels
-						for (count = 0; x < newzoomwidth && line[x] == 0x73FE; count++, x++)
-						{
-						}
-						// first runlength: transparent pixels
-						*dest++ = count;
-						uint16 has_alpha = 0;
-						// copy for non-transparent
-						count = 0;
-						while (x < newzoomwidth && line[x] != 0x73FE) {
-							PIXVAL pixval = line[x++];
-							if (pixval >= 0x8020 && !has_alpha) {
-								if (count) {
-									*dest++ = count;
-									dest += count;
-									count = 0;
-									*dest++ = TRANSPARENT_RUN;
-								}
-								has_alpha = TRANSPARENT_RUN;
-							}
-							else if (pixval < 0x8020 && has_alpha) {
-								if (count) {
-									*dest++ = count + TRANSPARENT_RUN;
-									dest += count;
-									count = 0;
-									*dest++ = TRANSPARENT_RUN;
-								}
-								has_alpha = 0;
-							}
-							count++;
-							dest[count] = pixval;
-						}
-
-						/*
-						 * If it is not the first clear-colored-run pair and its colored run is empty
-						 * --> it is superfluous and can be removed by rolling back the pointer
-						 */
-						if (clear_colored_run_pair_count > 0 && count == 0) {
-							dest--;
-							// this only happens at the end of a line, so no need to increment clear_colored_run_pair_count
-						}
-						else {
-							*dest++ = count + has_alpha; // number of colored pixels
-							dest += count; // skip them
-							clear_colored_run_pair_count++;
-						}
-					} while (x < newzoomwidth);
-					*dest++ = 0; // mark line end
-				}
-
-				// something left?
-				img.img.w = newzoomwidth;
-				img.img.h = newzoomheight;
-				if (newzoomheight > 0) {
-					const size_t zoom_len = (size_t)(((uint8*)dest) - ((uint8*)rezoom_baseimage[n % env_t::num_threads]));
-					img.zoom_len = (uint32)(zoom_len / sizeof(PIXVAL));
-					img.zoom_data = MALLOCN(PIXVAL, img.zoom_len);
-					assert(img.zoom_data);
-					memcpy(img.zoom_data, rezoom_baseimage[n % env_t::num_threads], zoom_len);
-				}
-			}
-			else {
-				//			if (img.img.w <= 0) {
-				//				// h=0 will be ignored, with w=0 there was an error!
-				//				printf("WARNING: image%d w=0!\n", n);
-				//			}
-				img.img.h = 0;
-			}
-			img.recode_flags &= ~FLAG_REZOOM;
-	#ifdef MULTI_THREAD
-			pthread_mutex_unlock(&rezoom_img_mutex[n % env_t::num_threads]);
-	#endif
-		}
-	}
+	return;
 }
 
 
@@ -1526,7 +1078,7 @@ void imagemanager_t::fit_img_to_width(const image_id n, sint16 new_w)
 		imd &image = images[n];
 		if (image.base.h > 0 && image.img.w != new_w) {
 			for (int i = 0; i <= MAX_ZOOM_FACTOR; i++) {
-				int zoom_w = (image.base.w * g_simgraph16.zoom_num[i]) / g_simgraph16.zoom_den[i];
+				int zoom_w = (image.base.w * g_simgraph32.zoom_num[i]) / g_simgraph32.zoom_den[i];
 				if (zoom_w <= new_w) {
 					uint8 old_zoom_flag = image.recode_flags & FLAG_ZOOMABLE;
 					image.recode_flags |= FLAG_REZOOM | FLAG_ZOOMABLE;
@@ -1565,10 +1117,10 @@ void imagemanager_t::init()
 	}
 	player_day = 0;
 
-	calc_base_pal_from_night_shift(0);
+	imagemanager_t::calc_base_pal_from_night_shift(0);
 
-	memcpy(specialcolormap_all_day, specialcolormap_day_night, 256 * sizeof(PIXVAL));
-	memcpy(rgbmap_all_day, rgbmap_day_night, RGBMAPSIZE * sizeof(PIXVAL));
+	memcpy(specialcolormap_all_day, specialcolormap_day_night, 256 * sizeof(STORED_PIXVAL));
+	memcpy(rgbmap_all_day, rgbmap_day_night, RGBMAPSIZE * sizeof(STORED_PIXVAL));
 
 }
 
@@ -1619,8 +1171,8 @@ scr_size imagemanager_t::get_best_matching_size(const image_id n, sint16 zoom_pe
 		imd& image = images[n];
 		int new_w = (image.base.w * zoom_percent + 1) / 100;
 		for (int i = 0; i <= MAX_ZOOM_FACTOR; i++) {
-			int zoom_w = (image.base.w * g_simgraph16.zoom_num[i]) / g_simgraph16.zoom_den[i];
-			int zoom_h = (image.base.h * g_simgraph16.zoom_num[i]) / g_simgraph16.zoom_den[i];
+			int zoom_w = (image.base.w * g_simgraph32.zoom_num[i]) / g_simgraph32.zoom_den[i];
+			int zoom_h = (image.base.h * g_simgraph32.zoom_num[i]) / g_simgraph32.zoom_den[i];
 			if (zoom_w <= new_w) {
 				// first size smaller or equal to requested
 				return scr_size(zoom_w, zoom_h);
@@ -1666,12 +1218,12 @@ img_t* imagemanager_t::get_base_image_size(image_id id)
 	if (id < images.get_count()) {
 		imd& image = images[id];
 		if (image.recode_flags&FLAG_ZOOMABLE  ||  image.zoom_data==NULL) {
-			image.base.data = image.node->data[0];
+			image.base.data = (PIXVAL32*)image.node->data[0];
 			return &(image.base);
 		}
 		else {
 			// unzoomable images could be ironically zoomed once to fit the size
-			image.img.data = image.zoom_data;
+			image.img.data = (PIXVAL32*)image.zoom_data[0];
 			return &(images[id].img);
 		}
 	}
@@ -1690,7 +1242,7 @@ img_t* imagemanager_t::get_base_image(image_id id, uint8 player_nr)
 		}
 		// zoomed or not?
 		img_t& im = (image.recode_flags & FLAG_ZOOMABLE || image.zoom_data == NULL) ? image.base : image.img;
-		im.data = (image.recode_flags & FLAG_HAS_PLAYER_COLOR) ? image.base_player_data[player_nr] : image.base_recoded_data;
+		im.data = (PIXVAL32*)((image.recode_flags & FLAG_HAS_PLAYER_COLOR) ? image.base_player_data[player_nr] : image.base_recoded_data);
 		return &im;
 	}
 	return NULL;
@@ -1710,7 +1262,7 @@ img_t* imagemanager_t::get_image(image_id id, uint8 player_nr)
 		   else if (im.player_flags & (1 << player_nr)) {
 			   recode_img(id, player_nr);
 		   }
-		   im.img.data = im.player_data[player_nr];
+		   im.img.data = (PIXVAL32*)im.player_data[player_nr];
 		   return &(im.img);
 	   }
 	   else {
@@ -1721,7 +1273,7 @@ img_t* imagemanager_t::get_image(image_id id, uint8 player_nr)
 		   else if (im.player_flags & 1) {
 			   recode_img(id, 0);
 		   }
-		   im.img.data = im.recoded_data;
+		   im.img.data = (PIXVAL32*)im.recoded_data;
 		   return &(im.img);
 	   }
 	}
@@ -1764,7 +1316,7 @@ image_id imagemanager_t::register_image(const image_t* image_in)
 
 	if (image_in->flags & image_t::IMG_IS_16BIT) {
 		// find out if there are really player colors
-		for (PIXVAL* src = image_in->data[0], y = 0; y < image_in->h; ++y) {
+		for (STORED_PIXVAL* src = (STORED_PIXVAL*)image_in->data[0], y = 0; y < image_in->h; ++y) {
 			uint16 runlen;
 
 			// decode line
@@ -1779,7 +1331,7 @@ image_id imagemanager_t::register_image(const image_t* image_in)
 				// no this many color pixel
 				while (runlen--) {
 					// get rgb components
-					PIXVAL s = *src++;
+					STORED_PIXVAL s = *src++;
 					if (s >= 0x8000 && s < 0x8010) {
 						image.recode_flags |= FLAG_HAS_PLAYER_COLOR;
 						goto finish_player_color_check;
@@ -1827,8 +1379,10 @@ void imagemanager_t::free_all_images_above(image_id above)
 {
   for (image_id id = images.get_count(); id > above; ) {
 		--id;
-		if (images[id].zoom_data != NULL) {
-		free(images[id].zoom_data);
+		for (int i = 0; i < MAX_PIX; i++) {
+			if (images[id].zoom_data[i] != NULL) {
+				free(images[id].zoom_data[i]);
+			}
 		}
 		if (images[id].player_data) {
 			if (images[id].recode_flags & FLAG_HAS_PLAYER_COLOR) {

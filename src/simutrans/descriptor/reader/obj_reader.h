@@ -165,7 +165,7 @@ public:
 		return 0;
 	}
 
-	void read_uint8_block(uint16* dest, size_t n)
+	void read_uint8_block(uint8* dest, size_t n)
 	{
 		uint8* cpy_end = ptr + n;
 		// normal one

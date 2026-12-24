@@ -10,25 +10,25 @@
 #include "../simconst.h"
 #include "../simtypes.h"
 
-typedef PIXVAL32 uint32; // ARGB888
+//typedef PIXVAL32 uint32; // ARGB888
+
+#define PIXVAL32 STORED_PIXVAL
 
 struct img_t {
 	sint16 x; // current (zoomed) min x offset
 	sint16 y; // current (zoomed) min y offset
 	sint16 w; // current (zoomed) width
 	sint16 h; // current (zoomed) height
-	PIXVAL32* data;
+	PIXVAL32 *data;
 };
 
 #define TRANSPARENT_RUN (0x8000u)
 
 class imagemanager_t {
-private:
+public:
 	// base image (might be zoomed for unzoomable images)
 	static img_t* get_base_image_size(image_id id);
 
-
-public:
 	static void calc_base_pal_from_night_shift(const int night);
 
 	static void set_player_color_scheme(const int player, const uint8 col1, const uint8 col2);
