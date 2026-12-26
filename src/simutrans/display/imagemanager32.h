@@ -3,28 +3,27 @@
  * (see LICENSE.txt)
  */
 
-#ifndef IMAGEMANAGER_H
-#define IMAGEMANAGER_H
+#ifndef IMAGEMANAGER32_H
+#define IMAGEMANAGER32_H
 
 #include "../descriptor/image.h"
 #include "../simconst.h"
 #include "../simtypes.h"
 
-//typedef PIXVAL32 uint32; // ARGB888
-
-#define PIXVAL32 STORED_PIXVAL
+typedef uint16 PIXVAL16;
 
 struct img_t {
 	sint16 x; // current (zoomed) min x offset
 	sint16 y; // current (zoomed) min y offset
 	sint16 w; // current (zoomed) width
 	sint16 h; // current (zoomed) height
-	PIXVAL32 *data;
+	PIXVAL16 *data;
 };
 
 #define TRANSPARENT_RUN (0x8000u)
+#define ALPHA_RUN (0x4000u)
 
-class imagemanager_t {
+class imagemanager32_t {
 public:
 	// base image (might be zoomed for unzoomable images)
 	static img_t* get_base_image_size(image_id id);

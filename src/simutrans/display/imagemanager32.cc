@@ -4,11 +4,11 @@
  */
 
 #include <cmath>
-#include <string>
+
+#include "../descriptor/image.h"
 
 #include "../simtypes.h"
 #include "../simdebug.h"
-#include "../simcolor.h"
 
 #include "../tpl/vector_tpl.h"
 #include "../dataobj/environment.h"
@@ -19,14 +19,19 @@
 
 #include "imagemanager32.h"
 
+
+
+typedef uint8 PIXVAL32;
+
+
 #ifdef MULTI_THREAD
-// currently just redrawing/rezooming
+ // currently just redrawing/rezooming
 static pthread_mutex_t rezoom_img_mutex[MAX_THREADS];
 static pthread_mutex_t recode_img_mutex;
 #include "../utils/simthread.h"
 #endif
 
-/******************** color functions for 16 bit mainly ************************/
+/******************** color functions *****************************/
 
 #define RGBMAPSIZE (0x8000+LIGHT_COUNT+MAX_PLAYER_COUNT+1024 /* 343 transparent */)
 
@@ -41,18 +46,18 @@ static pthread_mutex_t recode_img_mutex;
  * The following transparent colors are not in the colortable
  * 0x0x83F3 - 0xFFA1: 3 4 3 RGB transparent colors in 31 transparency levels
  */
-static STORED_PIXVAL rgbmap_day_night[RGBMAPSIZE];
+static rgb888_t rgbmap_day_night[RGBMAPSIZE];
 
 /*
  * same as rgbmap_day_night, but always daytime colors
  */
-static STORED_PIXVAL rgbmap_all_day[RGBMAPSIZE];
+static rgb888_t rgbmap_all_day[RGBMAPSIZE];
 
 /*
  * used by pixel copy functions, is one of rgbmap_day_night
  * rgbmap_all_day
  */
-STORED_PIXVAL* rgbmap_current = 0;
+rgb888_t* rgbmap_current = 0;
 
 
 /*
@@ -60,7 +65,7 @@ STORED_PIXVAL* rgbmap_current = 0;
  * to actual output format - day&night mode
  * 16 sets of 16 colors
  */
-static STORED_PIXVAL specialcolormap_day_night[256];
+static rgb888_t specialcolormap_day_night[256];
 
 
 /*
@@ -68,14 +73,14 @@ static STORED_PIXVAL specialcolormap_day_night[256];
  * to actual output format - all day mode
  * 16 sets of 16 colors
  */
-STORED_PIXVAL specialcolormap_all_day[256];
+rgb888_t specialcolormap_all_day[256];
 
 
 #define TRANSPARENT_RUN (0x8000u)
 
-#define STORED_PIXVAL_SPECIAL_COLOR_START (0x8000)
-#define STORED_PIXVAL_TRANSPARENT_START (0x8020+(31*31))
-#define STORED_PIXVAL_TRANSPARENT_END (0x8020+(16*31)+(0x3FF*31))
+#define PIXVAL_SPECIAL_COLOR_START (0x8000)
+#define PIXVAL_TRANSPARENT_START (0x8020+(31*31))
+#define PIXVAL_TRANSPARENT_END (0x8020+(16*31)+(0x3FF*31))
 
 static int light_level = 0;
 
@@ -135,14 +140,14 @@ void activate_player_color(sint8 player_nr, bool daynight)
 	}
 }
 
-inline static STORED_PIXVAL rgb_to_STORED_PIXVAL(rgb888_t col)
+inline static PIXVAL16 rgb_to_pixval(rgb888_t col)
 {
 	return ((col.r & 0xF8) << 8) | ((col.g & 0xFC) << 3) | (col.b >> 3);
 }
 
 static int night_shift = -1;
 
-void imagemanager_t::calc_base_pal_from_night_shift(const int night)
+void imagemanager32_t::calc_base_pal_from_night_shift(const int night)
 {
 	if (night == night_shift) {
 		return;
@@ -171,11 +176,12 @@ void imagemanager_t::calc_base_pal_from_night_shift(const int night)
 		// lines generate all possible colors in 555RGB code - input
 		// however the result is in 888RGB - 8bit per channel
 
-		R = (int)(R * RG_night_multiplier);
-		G = (int)(G * RG_night_multiplier);
-		B = (int)(B * B_night_multiplier);
+		rgbmap_day_night[i] = {
+			(uint8)(R * RG_night_multiplier),
+			(uint8)(G * RG_night_multiplier),
+			(uint8)(B * B_night_multiplier),
+		};
 
-		rgbmap_day_night[i] = rgb_to_STORED_PIXVAL({ (uint8)R, (uint8)G, (uint8)B });
 	}
 
 	// again the same but for transparent colors
@@ -191,8 +197,7 @@ void imagemanager_t::calc_base_pal_from_night_shift(const int night)
 		G = (int)(G * RG_night_multiplier);
 		B = (int)(B * B_night_multiplier);
 #endif
-		STORED_PIXVAL color = rgb_to_STORED_PIXVAL({ (uint8)R, (uint8)G, (uint8)B });
-		rgbmap_day_night[0x8000 + MAX_PLAYER_COUNT + LIGHT_COUNT + i] = color;
+		rgbmap_day_night[0x8000 + MAX_PLAYER_COUNT + LIGHT_COUNT + i] = { (uint8)R, (uint8)G, (uint8)B };
 	}
 
 	// player color map (and used for map display etc.)
@@ -201,17 +206,17 @@ void imagemanager_t::calc_base_pal_from_night_shift(const int night)
 		const int G = (int)(special_pal[i].g * RG_night_multiplier);
 		const int B = (int)(special_pal[i].b * B_night_multiplier);
 
-		specialcolormap_day_night[i] = rgb_to_STORED_PIXVAL({ (uint8)R, (uint8)G, (uint8)B });
+		specialcolormap_day_night[i] = { (uint8)R, (uint8)G, (uint8)B };
 	}
 
 	// special light colors (actually, only non-darkening greys should be used)
 	for (i = 0; i < LIGHT_COUNT; i++) {
-		specialcolormap_day_night[SPECIAL_COLOR_COUNT + i] = rgb_to_STORED_PIXVAL(display_day_lights[i]);
+		specialcolormap_day_night[SPECIAL_COLOR_COUNT + i] = display_day_lights[i];
 	}
 
 	// init with black for forbidden colors
 	for (i = SPECIAL_COLOR_COUNT + LIGHT_COUNT; i < 256; i++) {
-		specialcolormap_day_night[i] = 0;
+		specialcolormap_day_night[i] = { 0,0,0 };
 	}
 
 	// default player colors
@@ -235,18 +240,16 @@ void imagemanager_t::calc_base_pal_from_night_shift(const int night)
 		const int G = (day_G * day + night_G * night2) >> 2;
 		const int B = (day_B * day + night_B * night2) >> 2;
 
-		STORED_PIXVAL color = rgb_to_STORED_PIXVAL({ (uint8)max(R,0), (uint8)max(G,0), (uint8)max(B,0) });
-		rgbmap_day_night[0x8000 + MAX_PLAYER_COUNT + i] = color;
+		rgbmap_day_night[0x8000 + MAX_PLAYER_COUNT + i] = { (uint8)max(R,0), (uint8)max(G,0), (uint8)max(B,0) };
 	}
 
-	// convert to RGB xxx
-	imagemanager_t::recode();
+	imagemanager32_t::recode();
 	gfx->mark_screen_dirty();
 }
 
 
 // set first and second company color for player
-void imagemanager_t::set_player_color_scheme(const int player, const uint8 col1, const uint8 col2)
+void imagemanager32_t::set_player_color_scheme(const int player, const uint8 col1, const uint8 col2)
 {
 	if (player_offsets[player][0] != col1 || player_offsets[player][1] != col2) {
 		// set new player colors
@@ -256,7 +259,7 @@ void imagemanager_t::set_player_color_scheme(const int player, const uint8 col1,
 		if (player == player_day || player == player_night) {
 			// and recalculate map (and save it)
 			calc_base_pal_from_night_shift(0);
-			memcpy(rgbmap_all_day, rgbmap_day_night, RGBMAPSIZE * sizeof(STORED_PIXVAL));
+			memcpy(rgbmap_all_day, rgbmap_day_night, RGBMAPSIZE * sizeof(PIXVAL16));
 			if (night_shift != 0) {
 				calc_base_pal_from_night_shift(night_shift);
 			}
@@ -264,12 +267,12 @@ void imagemanager_t::set_player_color_scheme(const int player, const uint8 col1,
 			player_day = player_night;
 		}
 
-		imagemanager_t::recode();
+		imagemanager32_t::recode();
 		gfx->mark_screen_dirty();
 	}
 }
 
-void imagemanager_t::set_light_color(int light_idx, rgb888_t day_colour, rgb888_t night_colour)
+void imagemanager32_t::set_light_color(int light_idx, rgb888_t day_colour, rgb888_t night_colour)
 {
 	display_day_lights[light_idx] = day_colour;
 	display_night_lights[light_idx] = night_colour;
@@ -295,16 +298,16 @@ struct imd {
 	uint16 base_player_flags; // Same for base images
 
 	// since only few images have actually player color, we save some byte ...
-	// this contained the cached recoded images
+	// this contained the cached recoded images in day/night
 	union {
-		uint8** player_data;
-		uint8 *recoded_data;
+		PIXVAL32** player_data;
+		PIXVAL32* recoded_data;
 	};
 
 	// all daylight unzoomed variants
 	union {
-		uint8** base_player_data;
-		uint8* base_recoded_data;
+		PIXVAL32** base_player_data;
+		PIXVAL32* base_recoded_data;
 	};
 
 	uint8* zoom_data[MAX_PIX]; // zoomed original data, stored space
@@ -313,70 +316,80 @@ struct imd {
 	const image_t* node; // original image data
 };
 
+#define IS_16BIT(img) (img.node->flags&image_t::IMG_IS_16BIT)
+
 vector_tpl<imd> images;
 static bool image_manager_ready = false;
-
-
-STORED_PIXVAL STORED_PIXVAL_to_rgb343(STORED_PIXVAL rgb)
-{
-	//         msb          lsb
-	// rgb555: xrrrrrgggggbbbbb
-	// rgb565: rrrrrggggggbbbbb
-	// rgb343:       rrrggggbbb
-#ifdef RGB555
-	return ((rgb >> 5) & 0x0380) | ((rgb >> 3) & 0x0078) | ((rgb >> 2) & 0x07);
-#else
-	return ((rgb >> 6) & 0x0380) | ((rgb >> 4) & 0x0078) | ((rgb >> 2) & 0x07);
-#endif
-}
 
 
 /**
  * Convert a certain image data to actual output data
  */
-static void recode_img_src_target(scr_coord_val h, STORED_PIXVAL* src, STORED_PIXVAL* target)
+static uint32 recode_img_src_target16to32(scr_coord_val h, PIXVAL16* src, const PIXVAL32* target)
 {
+	// 16 bit has a different runlength encoding always transparent/opaque, so we have to convert this as well
+	PIXVAL16* dest = (PIXVAL16*)target;
 	if (h > 0) {
 		do {
-			uint16 runlen = *target++ = *src++;
+			uint16 runlen = *dest++ = *src++;
 			// decode rows
 			do {
 				// clear run is always ok
-				runlen = *target++ = *src++;
+				runlen = *dest++ = *src++;
 				if (runlen & TRANSPARENT_RUN) {
 					runlen &= ~TRANSPARENT_RUN;
 					while (runlen--) {
 						if (*src < 0x8020 + (31 * 16)) {
+							uint8* dest8 = (uint8*)dest;
 							// expand transparent player color
 							const uint8 alpha = (*src - 0x8020) % 31;
-							const STORED_PIXVAL colour = rgbmap_current[(*src - 0x8020) / 31 + 0x8000];
-
-							*target++ = 0x8020 + 31 * 31 + STORED_PIXVAL_to_rgb343(colour) * 31 + alpha;
+							*dest8++ = alpha;
+							memcpy(dest8, rgbmap_current + ((*src - 0x8020) / 31 + 0x8000), 3);
+							dest += 2;
 							src++;
 						}
 						else {
 							// other transparent colors are not darkened
-							*target++ = *src++;
+							uint8* dest8 = (uint8*)dest;
+							// expand transparent player color
+							PIXVAL16 col = (*src - 0x8020 - (31 * 16));
+							const uint8 alpha = col % 31;
+							col /= 31;
+							// get rgb
+							// pix = ((rgb >> 14) & 0x0380) | ((rgb >> 9) & 0x0078) | ((rgb >> 5) & 0x07);
+							rgb888_t rgb = {
+								(col & 0x380) >> 4,
+								(col & 0x78) << 1,
+								(col & 0x07) << 5
+							};
+							*dest8++ = alpha;
+							memcpy(dest8, &rgb, 3);
+							dest += 2;
+							src++;
 						}
 					}
 				}
 				else {
 					// now just convert the color pixels
 					while (runlen--) {
-						*target++ = rgbmap_current[*src++];
+						uint8* dest8 = (uint8*)dest;
+						*dest8++ = 0;
+						memcpy(dest8, rgbmap_current + (*src++), 3);
+						dest += 2;
 					}
 				}
 				// next clear run or zero = end
-			} while ((runlen = *target++ = *src++));
+			} while ((runlen = *dest++ = *src++));
 		} while (--h);
 	}
+	return (PIXVAL32*)dest - target;
 }
 
 
 /**
  * Handles the conversion of an image to the output color
  */
-static void recode_img16(const image_id n, const sint8 player_nr)
+static void recode_img(const image_id n, const sint8 player_nr)
 {
 	// may this image be zoomed
 	imd& im = images[n];
@@ -388,40 +401,32 @@ static void recode_img16(const image_id n, const sint8 player_nr)
 		return;
 	}
 #endif
-	if (im.recode_flags & FLAG_HAS_PLAYER_COLOR  &&  im.player_data == NULL) {
-		im.player_data = MALLOCN(uint8*, MAX_PLAYER_COUNT);
-		memset(im.player_data, 0, sizeof(uint8*) * MAX_PLAYER_COUNT);
+	if (im.recode_flags & FLAG_HAS_PLAYER_COLOR && im.player_data == NULL) {
+		im.player_data = (PIXVAL32**)MALLOCN(PIXVAL32*, MAX_PLAYER_COUNT);
+		memset(im.player_data, 0, sizeof(PIXVAL32*) * MAX_PLAYER_COUNT);
 	}
 
-	STORED_PIXVAL* src = (STORED_PIXVAL*)(im.zoom_data[0] ? im.zoom_data[0] : im.node->data[0]);
-	uint8* &dest = (im.recode_flags&FLAG_HAS_PLAYER_COLOR) ? im.player_data[player_nr] : im.recoded_data;
-	if (dest == NULL) {
-		dest = MALLOCN(uint8, im.zoom_data[0] ? im.zoom_len[0] : im.node->len[0]);
+	if (IS_16BIT(im)) {
+		PIXVAL16* src = (PIXVAL16*)(im.zoom_data[0] ? im.zoom_data[0] : im.node->data[0]);
+		PIXVAL32*& dest = (im.recode_flags & FLAG_HAS_PLAYER_COLOR) ? im.player_data[player_nr] : im.recoded_data;
+		if (dest == NULL) {
+			dest = MALLOCN(PIXVAL32, (im.zoom_data[0] ? im.zoom_len[0] : im.node->len[0])*2);
+		}
+		// contains now the player color ...
+		activate_player_color(player_nr, true);
+		recode_img_src_target16to32(im.img.h, src, dest);
 	}
-	// contains now the player color ...
-	activate_player_color(player_nr, true);
-	recode_img_src_target(im.img.h, src, (STORED_PIXVAL*)dest);
+	else {
+		assert(0);
+	}
 	im.player_flags &= ~(1 << player_nr);
 #ifdef MULTI_THREAD
 	pthread_mutex_unlock(&recode_img_mutex);
 #endif
 }
 
-
-void recode_img(const image_id n, const sint8 player_nr)
-{
-	imd& img = images[n];
-	if (img.node->flags & image_t::IMG_IS_16BIT) {
-		// this may need rezoom handling
-		recode_img16(n, player_nr);
-		return;
-	}
-	return;
-}
-
-
 // recode base img to daylight colors
-static void recode_base_img16(const image_id n, const sint8 player_nr)
+static void recode_base_img(const image_id n, const sint8 player_nr)
 {
 	// may this image be zoomed
 	imd& im = images[n];
@@ -435,37 +440,29 @@ static void recode_base_img16(const image_id n, const sint8 player_nr)
 #endif
 	bool use_multiplayer = im.recode_flags & FLAG_HAS_PLAYER_COLOR;
 	if (use_multiplayer && im.base_player_data == NULL) {
-		im.base_player_data = MALLOCN(uint8*, MAX_PLAYER_COUNT);
-		memset(im.base_player_data, 0, sizeof(uint8*) * MAX_PLAYER_COUNT);
+		im.base_player_data = (PIXVAL32**)MALLOCN(PIXVAL32*, MAX_PLAYER_COUNT);
+		memset(im.base_player_data, 0, sizeof(PIXVAL32*) * MAX_PLAYER_COUNT);
 	}
 	bool use_zoomed = im.zoom_data[0] && !(im.recode_flags & FLAG_ZOOMABLE);	// zoomed as base!
-	uint8* src = use_zoomed ? im.zoom_data[0] : im.node->data[0];
-	sint16 h = use_zoomed ? im.img.h : im.base.h;
-	uint32 len = use_zoomed ? im.zoom_len[0] : im.node->len[0];
-	uint8 *& dest = use_multiplayer ? im.base_player_data[player_nr] : im.base_recoded_data;
-	if (dest == NULL) {
-		dest = MALLOCN(uint8, len/2);
+	if (IS_16BIT(im)) {
+		PIXVAL16* src = (PIXVAL16*)(use_zoomed ? im.zoom_data[0] : im.node->data[0]);
+		sint16 h = use_zoomed ? im.img.h : im.base.h;
+		uint32 len = use_zoomed ? im.zoom_len[0] : im.node->len[0];
+		PIXVAL32*& dest = use_multiplayer ? im.base_player_data[player_nr] : im.base_recoded_data;
+		if (dest == NULL) {
+			dest = MALLOCN(PIXVAL32, len*2);
+		}
+		// contains now the player color for day ...
+		activate_player_color(player_nr, false);
+		recode_img_src_target16to32(h, src, dest);
 	}
-	// contains now the player color for day ...
-	activate_player_color(player_nr, false);
-	recode_img_src_target(h, (STORED_PIXVAL *)src, (STORED_PIXVAL *)dest);
+	else {
+		assert(0);
+	}
 	im.base_player_flags &= ~(1 << player_nr);
 #ifdef MULTI_THREAD
 	pthread_mutex_unlock(&recode_img_mutex);
 #endif
-}
-
-
-// recode base img to daylight colors
-static void recode_base_img(const image_id n, const sint8 player_nr)
-{
-	imd& img = images[n];
-	if (img.node->flags & image_t::IMG_IS_16BIT) {
-		// this may need rezoom handling
-		recode_base_img16(n, player_nr);
-		return;
-	}
-	return;
 }
 
 
@@ -483,24 +480,24 @@ static void recode_base_img(const image_id n, const sint8 player_nr)
  * Static buffers for rezoom_img()
  */
 static uint8* rezoom_baseimage[MAX_THREADS];
-static STORED_PIXVAL* rezoom_baseimage2[MAX_THREADS];
+static PIXVAL16* rezoom_baseimage2[MAX_THREADS];
 static size_t rezoom_size[MAX_THREADS];
 
 
-// recode 4*bytes into STORED_PIXVAL
-STORED_PIXVAL inline compress_pixel(uint8* p)
+// recode 4*bytes into PIXVAL16
+PIXVAL16 inline compress_pixel(uint8* p)
 {
 	return (((p[0] == 1 ? 0x8000 : 0) | p[1]) + (((uint16)p[2]) << 5) + (((uint16)p[3]) << 10));
 }
 
-// recode 4*bytes into STORED_PIXVAL, respect transparency
-STORED_PIXVAL inline compress_pixel_transparent(uint8* p)
+// recode 4*bytes into PIXVAL16, respect transparency
+PIXVAL16 inline compress_pixel_transparent(uint8* p)
 {
 	return p[0] == 255 ? 0x73FE : compress_pixel(p);
 }
 
 // zoom-in pixel taking color of above/below and transparency of diagonal neighbor into account
-STORED_PIXVAL inline zoomin_pixel(uint8* p, uint8* pab, uint8* prl, uint8* pdia)
+PIXVAL16 inline zoomin_pixel(uint8* p, uint8* pab, uint8* prl, uint8* pdia)
 {
 	if (p[0] == 255) {
 		if ((pab[0] | prl[0] | pdia[0]) == 255) {
@@ -536,7 +533,7 @@ STORED_PIXVAL inline zoomin_pixel(uint8* p, uint8* pab, uint8* prl, uint8* pdia)
  * Uses averages of all sampled points to get the "real" value
  * Blurs a bit
  */
-static void rezoom_img16(const image_id n, const uint8 zoom_factor)
+static void rezoom_img(const image_id n, const uint8 zoom_factor)
 {
 	imd& img = images[n];
 	img.zoom_factor = zoom_factor;
@@ -600,8 +597,8 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 
 		if (img.img.h > 0 && img.img.w > 0) {
 			// just recalculate the image in the new size
-			STORED_PIXVAL* src = (STORED_PIXVAL *)img.node->data[0];
-			STORED_PIXVAL* dest = NULL;
+			PIXVAL16* src = (PIXVAL16*)img.node->data[0];
+			PIXVAL16* dest = NULL;
 			// embed the baseimage in an image with margin ~ remainder
 			const sint16 x_rem = (img.base.x * g_simgraph32.zoom_num[zoom_factor]) % g_simgraph32.zoom_den[zoom_factor];
 			const sint16 y_rem = (img.base.y * g_simgraph32.zoom_num[zoom_factor]) % g_simgraph32.zoom_den[zoom_factor];
@@ -629,7 +626,7 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 			// We end with an over sized buffer for the normal usage, but since it's re-used for all re-zooms,
 			// it's not performance critical and we are safe from all possible inputs.
 
-			size_t new_size = (((newzoomwidth * 3) / 2) + 1 + 2) * newzoomheight * sizeof(STORED_PIXVAL);
+			size_t new_size = (((newzoomwidth * 3) / 2) + 1 + 2) * newzoomheight * sizeof(PIXVAL16);
 			size_t unpack_size = (xl_margin + orgzoomwidth + xr_margin) * (yl_margin + orgzoomheight + yr_margin) * 4;
 			if (unpack_size > new_size) {
 				new_size = unpack_size;
@@ -640,7 +637,7 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 				free(rezoom_baseimage[n % env_t::num_threads]);
 				rezoom_size[n % env_t::num_threads] = new_size;
 				rezoom_baseimage[n % env_t::num_threads] = MALLOCN(uint8, new_size);
-				rezoom_baseimage2[n % env_t::num_threads] = reinterpret_cast<STORED_PIXVAL*>(MALLOCN(uint8, new_size));
+				rezoom_baseimage2[n % env_t::num_threads] = reinterpret_cast<PIXVAL16*>(MALLOCN(uint8, new_size));
 			}
 			memset(rezoom_baseimage[n % env_t::num_threads], 255, new_size); // fill with invalid data to mark transparent regions
 
@@ -662,7 +659,7 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 					runlen = (*src++) & ~TRANSPARENT_RUN;
 					while (runlen--) {
 						// get rgb components
-						STORED_PIXVAL s = *src++;
+						PIXVAL16 s = *src++;
 						*p++ = (s >> 15);
 						*p++ = (s & 31);
 						s >>= 5;
@@ -683,7 +680,7 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 				// first half row - just copy values, do not fiddle with neighbor colors
 				uint8* p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff;
 				for (sint16 x = 0; x < orgzoomwidth; x++) {
-					STORED_PIXVAL c1 = compress_pixel_transparent(p1 + (x * 4));
+					PIXVAL16 c1 = compress_pixel_transparent(p1 + (x * 4));
 					// now set the pixel ...
 					dest[x * 2] = c1;
 					dest[x * 2 + 1] = c1;
@@ -726,7 +723,7 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 				// last half row - just copy values, do not fiddle with neighbor colors
 				p1 = rezoom_baseimage[n % env_t::num_threads] + baseoff + (orgzoomheight - 1) * (basewidth * 4);
 				for (sint16 x = 0; x < orgzoomwidth; x++) {
-					STORED_PIXVAL c1 = compress_pixel_transparent(p1 + (x * 4));
+					PIXVAL16 c1 = compress_pixel_transparent(p1 + (x * 4));
 					// now set the pixel ...
 					dest[x * 2] = c1;
 					dest[x * 2 + 1] = c1;
@@ -932,10 +929,10 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 			}
 
 			// now encode the image again
-			dest = reinterpret_cast<STORED_PIXVAL*>(rezoom_baseimage[n % env_t::num_threads]);
+			dest = reinterpret_cast<PIXVAL16*>(rezoom_baseimage[n % env_t::num_threads]);
 			for (sint16 y = 0; y < newzoomheight; y++) {
-				STORED_PIXVAL* line = ((STORED_PIXVAL*)rezoom_baseimage2[n % env_t::num_threads]) + (y * newzoomwidth);
-				STORED_PIXVAL count;
+				PIXVAL16* line = ((PIXVAL16*)rezoom_baseimage2[n % env_t::num_threads]) + (y * newzoomwidth);
+				PIXVAL16 count;
 				sint16 x = 0;
 				uint16 clear_colored_run_pair_count = 0;
 
@@ -950,8 +947,8 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 					// copy for non-transparent
 					count = 0;
 					while (x < newzoomwidth && line[x] != 0x73FE) {
-						STORED_PIXVAL STORED_PIXVAL = line[x++];
-						if (STORED_PIXVAL >= 0x8020 && !has_alpha) {
+						PIXVAL16 pixval = line[x++];
+						if (pixval >= 0x8020 && !has_alpha) {
 							if (count) {
 								*dest++ = count;
 								dest += count;
@@ -960,7 +957,7 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 							}
 							has_alpha = TRANSPARENT_RUN;
 						}
-						else if (STORED_PIXVAL < 0x8020 && has_alpha) {
+						else if (pixval < 0x8020 && has_alpha) {
 							if (count) {
 								*dest++ = count + TRANSPARENT_RUN;
 								dest += count;
@@ -970,7 +967,7 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 							has_alpha = 0;
 						}
 						count++;
-						dest[count] = STORED_PIXVAL;
+						dest[count] = pixval;
 					}
 
 					/*
@@ -994,10 +991,9 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 			img.img.w = newzoomwidth;
 			img.img.h = newzoomheight;
 			if (newzoomheight > 0) {
-				const size_t zoom_len = (size_t)(((uint8*)dest) - ((uint8*)rezoom_baseimage[n % env_t::num_threads]));
-				img.zoom_len[0] = zoom_len;
-				img.zoom_data[0] = MALLOCN(uint8, zoom_len);
-				assert(img.zoom_data[0]);
+				const size_t zoom_len = (size_t)((uint8*)dest - (uint8*)rezoom_baseimage[n % env_t::num_threads]);
+				img.zoom_len[0] = (uint32)zoom_len;
+				img.zoom_data[0] = MALLOCN(PIXVAL32, img.zoom_len[0]);
 				memcpy(img.zoom_data[0], rezoom_baseimage[n % env_t::num_threads], zoom_len);
 			}
 		}
@@ -1016,39 +1012,10 @@ static void rezoom_img16(const image_id n, const uint8 zoom_factor)
 }
 
 
-
-/*******************************32 bi6t operations *****************************/
-
-/**
- * Convert base image data to actual image size
- * Uses averages of all sampled points to get the "real" value
- * Blurs a bit
- */
-static void rezoom_img(const image_id n, const uint8 zoom_factor)
-{
-	imd& img = images[n];
-
-	if ((img.recode_flags & FLAG_ZOOMABLE) == 0) {
-		// cannot rezoom, nothing to be done
-		return;
-	}
-
-	if (img.node->flags & image_t::IMG_IS_16BIT) {
-		// this may need rezoom handling
-		rezoom_img16(n, zoom_factor);
-		return;
-	}
-
-	return;
-}
-
-
-
-
 /**
  * Flag all images to recode colors on next draw
  */
-void imagemanager_t::recode()
+void imagemanager32_t::recode()
 {
 	for (image_id n = 0; n < images.get_count(); n++) {
 		images[n].player_flags = 0xFFFF;  // recode all player colors
@@ -1060,7 +1027,7 @@ void imagemanager_t::recode()
 /**
  * Flag all images for rezoom on next draw
  */
-void imagemanager_t::rezoom()
+void imagemanager32_t::rezoom()
 {
 	for (image_id n = 0; n < images.get_count(); n++) {
 		if ((images[n].recode_flags & FLAG_ZOOMABLE) != 0 && images[n].base.h > 0) {
@@ -1070,12 +1037,62 @@ void imagemanager_t::rezoom()
 }
 
 
+// query actual size
+scr_rect imagemanager32_t::get_image_offset(image_id image)
+{
+	if (img_t* img = get_image_size(image)) {
+		return scr_rect{
+			img->x,
+			img->y,
+			img->w,
+			img->h
+		};
+	}
+	return scr_rect{ 0, 0, 0, 0 };
+}
+
+
+// base image (can be xoomed in case of unrezoomable images!)
+// 
+img_t* imagemanager32_t::get_base_image_size(image_id id)
+{
+	if (id < images.get_count()) {
+		imd& image = images[id];
+		if (image.recode_flags & FLAG_ZOOMABLE || image.zoom_data[0] == NULL) {
+			image.base.data = (PIXVAL16*)image.node->data[0];
+			return &(image.base);
+		}
+		else {
+			// unzoomable images could be ironically zoomed once to fit the size
+			image.img.data = (PIXVAL16*)image.zoom_data[0];
+			return &(images[id].img);
+		}
+	}
+	return NULL;
+}
+
+
+// query un-zoomed size
+scr_rect imagemanager32_t::get_base_image_offset(image_id image)
+{
+	if (img_t* img = get_base_image_size(image)) {
+		return scr_rect{
+			img->x,
+			img->y,
+			img->w,
+			img->h
+		};
+	}
+	return scr_rect{ 0, 0, 0, 0 };
+}
+
+
 // force a certain size on a image (for rescaling tool images)
-// base.data points to zoom_data!
-void imagemanager_t::fit_img_to_width(const image_id n, sint16 new_w)
+// base.data points to zoom_data[0]!
+void imagemanager32_t::fit_img_to_width(const image_id n, sint16 new_w)
 {
 	if (n < images.get_count()) {
-		imd &image = images[n];
+		imd& image = images[n];
 		if (image.base.h > 0 && image.img.w != new_w) {
 			for (int i = 0; i <= MAX_ZOOM_FACTOR; i++) {
 				int zoom_w = (image.base.w * g_simgraph32.zoom_num[i]) / g_simgraph32.zoom_den[i];
@@ -1093,7 +1110,27 @@ void imagemanager_t::fit_img_to_width(const image_id n, sint16 new_w)
 }
 
 
-void imagemanager_t::init()
+// get next smallest size when scaling to percent
+scr_size imagemanager32_t::get_best_matching_size(const image_id n, sint16 zoom_percent)
+{
+	if (n < images.get_count()) {
+		imd& image = images[n];
+		int new_w = (image.base.w * zoom_percent + 1) / 100;
+		for (int i = 0; i <= MAX_ZOOM_FACTOR; i++) {
+			int zoom_w = (image.base.w * g_simgraph32.zoom_num[i]) / g_simgraph32.zoom_den[i];
+			int zoom_h = (image.base.h * g_simgraph32.zoom_num[i]) / g_simgraph32.zoom_den[i];
+			if (zoom_w <= new_w) {
+				// first size smaller or equal to requested
+				return scr_size(zoom_w, zoom_h);
+			}
+		}
+	}
+	return scr_size(32, 32); // default size
+}
+
+
+
+void imagemanager32_t::init()
 {
 	if (image_manager_ready) return;
 #ifdef MULTI_THREAD
@@ -1117,15 +1154,15 @@ void imagemanager_t::init()
 	}
 	player_day = 0;
 
-	imagemanager_t::calc_base_pal_from_night_shift(0);
+	calc_base_pal_from_night_shift(0);
 
-	memcpy(specialcolormap_all_day, specialcolormap_day_night, 256 * sizeof(STORED_PIXVAL));
-	memcpy(rgbmap_all_day, rgbmap_day_night, RGBMAPSIZE * sizeof(STORED_PIXVAL));
+	memcpy(specialcolormap_all_day, specialcolormap_day_night, 256 * sizeof(PIXVAL16));
+	memcpy(rgbmap_all_day, rgbmap_day_night, RGBMAPSIZE * sizeof(PIXVAL16));
 
 }
 
 
-void imagemanager_t::exit()
+void imagemanager32_t::exit()
 {
 	if (!image_manager_ready) return;
 	free_all_images_above(0);
@@ -1143,62 +1180,13 @@ void imagemanager_t::exit()
 }
 
 
-bool imagemanager_t::is_ready()
+bool imagemanager32_t::is_ready()
 {
 	return image_manager_ready;
 }
 
 
-// query actual size
-scr_rect imagemanager_t::get_image_offset(image_id image)
-{
-	if (img_t* img = get_image_size(image)) {
-		return scr_rect{
-			img->x,
-			img->y,
-			img->w,
-			img->h
-		};
-	}
-	return scr_rect{ 0, 0, 0, 0 };
-}
-
-
-// get next smallest size when scaling to percent
-scr_size imagemanager_t::get_best_matching_size(const image_id n, sint16 zoom_percent)
-{
-	if (n < images.get_count()) {
-		imd& image = images[n];
-		int new_w = (image.base.w * zoom_percent + 1) / 100;
-		for (int i = 0; i <= MAX_ZOOM_FACTOR; i++) {
-			int zoom_w = (image.base.w * g_simgraph32.zoom_num[i]) / g_simgraph32.zoom_den[i];
-			int zoom_h = (image.base.h * g_simgraph32.zoom_num[i]) / g_simgraph32.zoom_den[i];
-			if (zoom_w <= new_w) {
-				// first size smaller or equal to requested
-				return scr_size(zoom_w, zoom_h);
-			}
-		}
-	}
-	return scr_size(32, 32); // default size
-}
-
-
-// query un-zoomed size
-scr_rect imagemanager_t::get_base_image_offset(image_id image)
-{
-	if (img_t* img = get_base_image_size(image)) {
-		return scr_rect{
-			img->x,
-			img->y,
-			img->w,
-			img->h
-		};
-	}
-	return scr_rect{ 0, 0, 0, 0 };
-}
-
-
-img_t* imagemanager_t::get_image_size(image_id id)
+img_t* imagemanager32_t::get_image_size(image_id id)
 {
 	if (id < images.get_count()) {
 		if (images[id].recode_flags & FLAG_REZOOM) {
@@ -1211,28 +1199,8 @@ img_t* imagemanager_t::get_image_size(image_id id)
 }
 
 
-// base image (can be xoomed in case of unrezoomable images!)
-// 
-img_t* imagemanager_t::get_base_image_size(image_id id)
-{
-	if (id < images.get_count()) {
-		imd& image = images[id];
-		if (image.recode_flags&FLAG_ZOOMABLE  ||  image.zoom_data==NULL) {
-			image.base.data = (PIXVAL32*)image.node->data[0];
-			return &(image.base);
-		}
-		else {
-			// unzoomable images could be ironically zoomed once to fit the size
-			image.img.data = (PIXVAL32*)image.zoom_data[0];
-			return &(images[id].img);
-		}
-	}
-	return NULL;
-}
-
-
 // with all player colors etc flattened.
-img_t* imagemanager_t::get_base_image(image_id id, uint8 player_nr)
+img_t* imagemanager32_t::get_base_image(image_id id, uint8 player_nr)
 {
 	if (id < images.get_count()) {
 		imd& image = images[id];
@@ -1241,56 +1209,56 @@ img_t* imagemanager_t::get_base_image(image_id id, uint8 player_nr)
 			recode_base_img(id, player_nr);
 		}
 		// zoomed or not?
-		img_t& im = (image.recode_flags & FLAG_ZOOMABLE || image.zoom_data == NULL) ? image.base : image.img;
-		im.data = (PIXVAL32*)((image.recode_flags & FLAG_HAS_PLAYER_COLOR) ? image.base_player_data[player_nr] : image.base_recoded_data);
+		img_t& im = (image.recode_flags & FLAG_ZOOMABLE || image.zoom_data[0] == NULL) ? image.base : image.img;
+		im.data = (PIXVAL16*)((image.recode_flags & FLAG_HAS_PLAYER_COLOR) ? image.base_player_data[player_nr] : image.base_recoded_data);
 		return &im;
 	}
 	return NULL;
 }
 
 
-img_t* imagemanager_t::get_image(image_id id, uint8 player_nr)
+img_t* imagemanager32_t::get_image(image_id id, uint8 player_nr)
 {
-   if (id < images.get_count()) {
+	if (id < images.get_count()) {
 		// need to go to nightmode and or rezoomed?
-	   imd& im = images[id];
-	   if (im.recode_flags & FLAG_HAS_PLAYER_COLOR) {
-		   if ((im.recode_flags & FLAG_REZOOM)) {
-			   rezoom_img(id, gfx->get_zoom_factor());
-			   recode_img(id, player_nr);
-		   }
-		   else if (im.player_flags & (1 << player_nr)) {
-			   recode_img(id, player_nr);
-		   }
-		   im.img.data = (PIXVAL32*)im.player_data[player_nr];
-		   return &(im.img);
-	   }
-	   else {
-		   if ((im.recode_flags & FLAG_REZOOM)) {
-			   rezoom_img(id, gfx->get_zoom_factor());
-			   recode_img(id, 0);
-		   }
-		   else if (im.player_flags & 1) {
-			   recode_img(id, 0);
-		   }
-		   im.img.data = (PIXVAL32*)im.recoded_data;
-		   return &(im.img);
-	   }
+		imd& im = images[id];
+		if (im.recode_flags & FLAG_HAS_PLAYER_COLOR) {
+			if ((im.recode_flags & FLAG_REZOOM)) {
+				rezoom_img(id, gfx->get_zoom_factor());
+				recode_img(id, player_nr);
+			}
+			else if (im.player_flags & (1 << player_nr)) {
+				recode_img(id, player_nr);
+			}
+			im.img.data = (PIXVAL16*)im.player_data[player_nr];
+			return &(im.img);
+		}
+		else {
+			if ((im.recode_flags & FLAG_REZOOM)) {
+				rezoom_img(id, gfx->get_zoom_factor());
+				recode_img(id, 0);
+			}
+			else if (im.player_flags & 1) {
+				recode_img(id, 0);
+			}
+			im.img.data = (PIXVAL16*)im.recoded_data;
+			return &(im.img);
+		}
 	}
 	return NULL;
 }
 
 
-uint32 imagemanager_t::get_count()
+uint32 imagemanager32_t::get_count()
 {
 	return images.get_count();
 }
 
 
-image_id imagemanager_t::register_image(const image_t* image_in)
+image_id imagemanager32_t::register_image(const image_t* image_in)
 {
 	/* valid image? */
-	if (image_in->len == 0 || image_in->h == 0) {
+	if (image_in->len[0] == 0 || image_in->h == 0) {
 		dbg->warning("register_image()", "Ignoring image because of missing data");
 		return IMG_EMPTY;
 	}
@@ -1310,13 +1278,13 @@ image_id imagemanager_t::register_image(const image_t* image_in)
 	image.base = image.img;
 
 	image.recode_flags = FLAG_REZOOM;
-	if (image_in->flags&image_t::IMG_ZOOMABLE) {
+	if (image_in->flags & image_t::IMG_ZOOMABLE) {
 		image.recode_flags |= FLAG_ZOOMABLE;
 	}
 
 	if (image_in->flags & image_t::IMG_IS_16BIT) {
 		// find out if there are really player colors
-		for (STORED_PIXVAL* src = (STORED_PIXVAL*)image_in->data[0], y = 0; y < image_in->h; ++y) {
+		for (PIXVAL16* src = (PIXVAL16*)image_in->data[0], y = 0; y < image_in->h; ++y) {
 			uint16 runlen;
 
 			// decode line
@@ -1331,7 +1299,7 @@ image_id imagemanager_t::register_image(const image_t* image_in)
 				// no this many color pixel
 				while (runlen--) {
 					// get rgb components
-					STORED_PIXVAL s = *src++;
+					PIXVAL16 s = *src++;
 					if (s >= 0x8000 && s < 0x8010) {
 						image.recode_flags |= FLAG_HAS_PLAYER_COLOR;
 						goto finish_player_color_check;
@@ -1347,7 +1315,7 @@ image_id imagemanager_t::register_image(const image_t* image_in)
 		}
 	}
 	else {
-		if(image_in->len[3]  || image_in->len[4]) {
+		if (image_in->len[3] || image_in->len[4]) {
 			image.recode_flags |= FLAG_HAS_PLAYER_COLOR;
 		}
 	}
@@ -1359,7 +1327,7 @@ finish_player_color_check:
 	image.base_player_data = NULL;
 	image.base_player_flags = 0xFFFF; // recode all player colors
 
-	for(int i = 0; i < 4; ++i) {
+	for (int i = 0; i < MAX_PIX; i++) {
 		image.zoom_data[i] = NULL;
 		image.zoom_len[i] = 0;
 	}
@@ -1375,13 +1343,17 @@ finish_player_color_check:
 
 // delete all images above a certain number ...
 // (mostly needed when changing climate zones)
-void imagemanager_t::free_all_images_above(image_id above)
+void imagemanager32_t::free_all_images_above(image_id above)
 {
-  for (image_id id = images.get_count(); id > above; ) {
+	for (image_id id = images.get_count(); id > above; ) {
 		--id;
-		for (int i = 0; i < MAX_PIX; i++) {
-			if (images[id].zoom_data[i] != NULL) {
-				free(images[id].zoom_data[i]);
+		if (images[id].zoom_data[0] != NULL) {
+			for (int i = 0; i < MAX_PIX; i++) {
+				if (images[id].zoom_data[i]) {
+					free(images[id].zoom_data[i]);
+					images[id].zoom_data[i] = NULL;
+					images[id].zoom_len[i] = 0;
+				}
 			}
 		}
 		if (images[id].player_data) {

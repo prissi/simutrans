@@ -228,7 +228,7 @@ int dr_os_open(const scr_size window_size, sint16 fs)
 	header.biWidth         = (window_size.w+15) & 0x7FF0;
 	header.biHeight        = window_size.h;
 	header.biPlanes        = 1;
-	header.biBitCount      = COLOUR_DEPTH;
+	header.biBitCount = COLOUR_DEPTH;
 	header.biCompression   = BI_RGB;
 	header.biSizeImage     = 0;
 	header.biXPelsPerMeter = 0;
@@ -240,7 +240,7 @@ int dr_os_open(const scr_size window_size, sint16 fs)
 	masks[0]               = 0x01;
 	masks[1]               = 0x02;
 	masks[2]               = 0x03;
-#else
+#elif COLOR_DEPTH==16
 	header.biCompression   = BI_BITFIELDS;
 	masks[0]               = 0x0000F800;
 	masks[1]               = 0x000007E0;
@@ -277,7 +277,7 @@ void dr_os_close()
 
 
 // resizes screen
-int dr_textur_resize(unsigned short** const textur, int w, int const h)
+int dr_textur_resize(PIXVAL** const textur, int w, int const h)
 {
 #ifdef MULTI_THREAD
 	EnterCriticalSection( &redraw_underway );
@@ -298,8 +298,8 @@ int dr_textur_resize(unsigned short** const textur, int w, int const h)
 		AllDibData = NULL;
 		MaxSize.right = w;
 		MaxSize.bottom = h;
-		AllDibData = MALLOCN(PIXVAL, img_w * img_h);
-		*textur = (unsigned short*)AllDibData;
+		AllDibData = (PIXVAL*)xmalloc((COLOUR_DEPTH/8) * img_w * img_h);
+		*textur = AllDibData;
 	}
 
 	AllDib->bmiHeader.biWidth  = img_w;
@@ -323,9 +323,9 @@ int dr_textur_resize(unsigned short** const textur, int w, int const h)
 unsigned short *dr_textur_init()
 {
 	size_t const n = AllDib->bmiHeader.biWidth * AllDib->bmiHeader.biHeight;
-	AllDibData = MALLOCN(PIXVAL, n);
+	AllDibData = (PIXVAL*)xmalloc((COLOUR_DEPTH / 8) * n);
 	// start with black
-	MEMZERON(AllDibData, n);
+//	MEMZERON(AllDibData, n);
 	return (unsigned short*)AllDibData;
 }
 
