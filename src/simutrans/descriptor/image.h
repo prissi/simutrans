@@ -136,6 +136,8 @@ public:
 		for (int i = 0; i < MAX_PIX; i++) {
 			if (data[i]) {
 				delete[] data[i];
+				data[i] = (uint8*)-1; // mark illegal
+				len[0] = 0xFFFF;
 			}
 		}
 	}

@@ -534,18 +534,35 @@ static inline rgb888_t pixval_to_rgb888(PIXVAL colour)
 
 static inline uint32 pixval_to_uint32(PIXVAL colour)
 {
-	// Scale each colour channel from 5 or 6 bits to 8 bits
-	return ((colour & 0x007C00u) << 9) | ((colour & 0x0003E0u) << 6) | ((colour & 0x00001Fu) << 3);
+	uint32_t r = (colour & 0xF800u) << 8; // 5 bits -> bits 23..19
+	uint32_t g = (colour & 0x07E0u) << 5; // 6 bits -> bits 15..10
+	uint32_t b = (colour & 0x001Fu) << 3; // 5 bits -> bits 7..3
+
+	// Fill lower bits for full 0..255 dynamic range
+	r |= (r >> 5) & 0x00070000u;
+	g |= (g >> 6) & 0x00000300u;
+	b |= (b >> 5) & 0x00000007u;
+
+	return r | g | b;
 }
 
-
-
-static inline uint32 uint32_to_pixval(uint32 color)
+static inline uint32 pixval_to_uint32_simple(PIXVAL colour)
 {
-	// flagged pixval has alpha info
-	return (color & 0xFF000000) + (color >> 9)& 0x7C00u + (color >> 6) & 0x03E0u + (color >> 3) & 0x001Fu;
+	// Scale each colour channel from 565 bits to 888 (but white is 248,252,248)
+	return
+		((colour & 0xF800u) << 8) |
+		((colour & 0x07E0u) << 5) |
+		((colour & 0x001Fu) << 3);
 }
 
+// RGB888 to RGB565
+static inline PIXVAL16 uint32_to_pixval(uint32 colour)
+{
+	return
+		((colour & 0x00F80000u) >> 8) |
+		((colour & 0x0000FC00u) >> 5) |
+		((colour & 0x000000F8u) >> 3);
+}
 
 /*
  * Gets a colour index and returns RGB888
@@ -1013,7 +1030,7 @@ static int simgraph32_zoom_factor_down()
  */
 static inline void pixcopy(uint32 *dest, const PIXVAL16 *src, const PIXVAL16 len)
 {
-	memcpy(dest, src, len*2);
+	memcpy(dest, src, len*4);
 }
 
 
@@ -1134,10 +1151,10 @@ static void display_img_pc(scr_coord_val h, const scr_coord_val xp, const scr_co
 					const int left = (xpos >= xmin ? 0 : xmin - xpos);
 					const int len = (xmax - xpos >= runlen ? runlen : xmax - xpos);
 					if (!has_alpha) {
-						pixcopy(tp + xpos + left, sp + left, len);
+						pixcopy(tp + xpos + left, sp + left * 2, len - left);
 					}
 					else {
-						colorpixcopy_screen(tp + xpos + left, sp + left, len);
+						colorpixcopy_screen(tp + xpos + left, sp + left * 2, len - left);
 					}
 				}
 
@@ -1180,10 +1197,10 @@ static void display_img_wc(scr_coord_val h, const scr_coord_val xp, const scr_co
 					const int left = (xpos >= CR.clip_rect.x ? 0 : CR.clip_rect.x - xpos);
 					const int len = (CR.clip_rect.xx - xpos >= runlen ? runlen : CR.clip_rect.xx - xpos);
 					if (!has_alpha) {
-						pixcopy(tp + xpos + left, sp + left, len);
+						pixcopy(tp + xpos + left, sp + left * 2, len - left);
 					}
 					else {
-						colorpixcopy_screen(tp + xpos + left, sp + left, len);
+						colorpixcopy_screen(tp + xpos + left, sp + left * 2, len - left);
 					}
 				}
 
@@ -1577,7 +1594,7 @@ static void simgraph32_tint_rect(scr_coord_val xp, scr_coord_val yp, scr_coord_v
 }
 
 
-static void display_img_blend_wc(scr_coord_val h, const scr_coord_val xp, const scr_coord_val yp, const PIXVAL *sp, uint32 argb_colour CLIP_NUM_DEF )
+static void display_img_blend_wc(scr_coord_val h, const scr_coord_val xp, const scr_coord_val yp, const PIXVAL16 *sp, uint32 argb_colour CLIP_NUM_DEF )
 {
 	if(  h > 0  ) {
 		uint32 *tp = textur + yp * disp_width;
@@ -1597,10 +1614,10 @@ static void display_img_blend_wc(scr_coord_val h, const scr_coord_val xp, const 
 
 				// something to display?
 				if(  xpos + runlen > CR.clip_rect.x  &&  xpos < CR.clip_rect.xx  ) {
-					const int left = (xpos >= CR.clip_rect.x ? 0 : CR.clip_rect.x - xpos);
-					const int len  = (CR.clip_rect.xx - xpos >= runlen ? runlen : CR.clip_rect.xx - xpos);
+					int left = (xpos >= CR.clip_rect.x ? 0 : CR.clip_rect.x - xpos);
+					int len  = (CR.clip_rect.xx - xpos >= runlen ? runlen : CR.clip_rect.xx - xpos);
 					uint32* dest = tp + xpos + left;
-					while (len > 0) {
+					while (len-- > 0) {
 						*dest++ = blend_argb(argb_colour, *dest);
 					}
 				}
@@ -1681,10 +1698,87 @@ static void simgraph32_draw_rezoomed_img_blend(const image_id n, scr_coord_val x
 }
 
 
+// blends bitmap sp using alpha values from a channel pointed to by alphamap
+inline static void alpha(uint32* dest, const PIXVAL16* src, const uint16* alphamap, uint32 alpha_mask, const PIXVAL len)
+{
+	const uint32 *const end = dest + len;
+	while (dest < end) {
+		// read mask components - always 15bpp
+		uint32 alpha_m = read_u32(alphamap) & alpha_mask;
+		uint8 alpha = (alpha_mask >> 16) + ((alpha_mask >> 8) & 0x00FF) + alpha_m & 0xFF;;
+		if (alpha <= 250) {
+			// not transparent
+			if (alpha > 4) {
+				*dest++ = blend_rgb_alpha(read_u32(src), *dest, alpha);
+			}
+			else {
+				// opaque
+				*dest++ = read_u32(src);
+			}
+		}
+		src += 2;
+		alphamap += 2;
+	}
+}
+
+
+
+// draw image sp but used apha value from the r/g/b channel
+static void display_img_alpha_wc(scr_coord_val h, const scr_coord_val xp, const scr_coord_val yp, const PIXVAL16* sp, const PIXVAL16* alphamap, const uint32 alpha_mask CLIP_NUM_DEF)
+{
+	if (h > 0) {
+		uint32* tp = textur + yp * disp_width;
+
+		do { // line decoder
+			int xpos = xp;
+
+			// display image
+			uint16 runlen = *sp++;
+			alphamap++;
+
+			do {
+				// we start with a clear run
+				xpos += runlen;
+
+				// now get colored pixels
+				runlen = ((*sp++) & ~TRANSPARENT_RUN);
+				alphamap++;
+
+				// something to display?
+				if (xpos + runlen > CR.clip_rect.x && xpos < CR.clip_rect.xx) {
+					const int left = (xpos >= CR.clip_rect.x ? 0 : CR.clip_rect.x - xpos);
+					const int len = (CR.clip_rect.xx - xpos >= runlen ? runlen : CR.clip_rect.xx - xpos);
+					alpha(tp + xpos + left, sp + left*2, alphamap + left*2, alpha_mask, len - left);
+				}
+
+				sp += runlen*2;
+				alphamap += runlen*2;
+				xpos += runlen;
+				alphamap++;
+			} while ((runlen = *sp++));
+
+			tp += disp_width;
+		} while (--h);
+	}
+}
+
+
+static uint32 get_alpha_mask(const unsigned alpha_flags)
+{
+	uint32 mask = 0;
+	if (alpha_flags & ALPHA_RED)   mask |= 0x00FF0000ul;
+	if (alpha_flags & ALPHA_GREEN) mask |= 0x0000FF00ul;
+	if (alpha_flags & ALPHA_BLUE)  mask |= 0x000000FFul;
+	return mask;
+}
+
+
+
 static void simgraph32_draw_rezoomed_img_alpha(const image_id n, const image_id alpha_n, const unsigned alpha_flags, scr_coord_val xp, scr_coord_val yp, const sint8 /*player_nr*/, const FLAGGED_PIXVAL color_index, const bool /*daynight*/, const bool dirty  CLIP_NUM_DEF)
 {
 	img_t* image = imagemanager32_t::get_image(n, 0);
 	img_t* alpha_image = imagemanager32_t::get_image(alpha_n, 0);
+	uint32 alpha_mask = get_alpha_mask(alpha_flags);
 	if(  image  &&  alpha_image  ) {
        PIXVAL *sp = image->data;
 		// alphamap image uses base data as we don't want to recode
@@ -1745,8 +1839,7 @@ static void simgraph32_draw_rezoomed_img_alpha(const image_id n, const image_id 
 			if(  dirty  ) {
 				simgraph32_mark_rect_dirty_wc( xp, yp, xp + w - 1, yp + h - 1 );
 			}
-			assert(0);
-			//display_img_alpha_wc( h, xp, yp, sp, alphamap, get_alpha_mask(alpha_flags), color CLIP_NUM_PAR );
+			display_img_alpha_wc( h, xp, yp, sp, alphamap, alpha_mask CLIP_NUM_PAR );
 		}
 	}
 }
@@ -2335,12 +2428,13 @@ static scr_coord_val simgraph32_draw_text_clipped_n(scr_coord_val x, scr_coord_v
 
 					if(alpha > 31) {
 						// opaque
-						*dst++ = argb;
+						*dst = argb;
 					}
 					else if(alpha) {
 						// partially transparent -> blend it
-						*dst++ = blend_rgb_alpha(argb, *dst, alpha*8);
+						*dst = blend_rgb_alpha(argb, *dst, 255-alpha*8);
 					}
+					dst++;
 				}
 			}
 			screen_pos += disp_width;

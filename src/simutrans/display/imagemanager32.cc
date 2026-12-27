@@ -33,7 +33,7 @@ static pthread_mutex_t recode_img_mutex;
 
 /******************** color functions *****************************/
 
-#define RGBMAPSIZE (0x8000+LIGHT_COUNT+MAX_PLAYER_COUNT+1024 /* 343 transparent */)
+#define RGBMAPSIZE (0x8000+LIGHT_COUNT+MAX_PLAYER_COUNT+1024 /* included RGB343 transparent */)
 
 /*
  * mapping tables for RGB 555 to actual output format
@@ -259,7 +259,7 @@ void imagemanager32_t::set_player_color_scheme(const int player, const uint8 col
 		if (player == player_day || player == player_night) {
 			// and recalculate map (and save it)
 			calc_base_pal_from_night_shift(0);
-			memcpy(rgbmap_all_day, rgbmap_day_night, RGBMAPSIZE * sizeof(PIXVAL16));
+			memcpy(rgbmap_all_day, rgbmap_day_night, RGBMAPSIZE * sizeof(*rgbmap_day_night));
 			if (night_shift != 0) {
 				calc_base_pal_from_night_shift(night_shift);
 			}
@@ -322,6 +322,33 @@ vector_tpl<imd> images;
 static bool image_manager_ready = false;
 
 
+#define PIXVAL_SPECIAL_COLOR_START (0x8000)
+#define PIXVAL_SPECIAL_COLOR_START (0x8000)
+#define PIXVAL_TRANSPARENT_SPECIAL_START (0x8020+(31*31))
+#define PIXVAL_TRANSPARENT_RGB343_START (0x8020+(31*31))
+#define PIXVAL_TRANSPARENT_END (0x8020+(31*31)+(1024*31))
+
+static void inline write_color(uint16* &d16, uint8 alpha, rgb888_t *rgb)
+{
+#ifndef SIM_BIG_ENDIAN
+	uint8* dest = (uint8*)d16;
+	// little endian, blue is first
+	*dest++ = rgb->b;
+	*dest++ = rgb->g;
+	*dest++ = rgb->r;
+	*dest++ = alpha;
+	d16 = (uint16*)dest;
+#else
+	uint8* dest = (uint8*)d16;
+	// little endian, alpha is first
+	*dest++ = alpha;
+	*dest++ = rgb->r;
+	*dest++ = rgb->g;
+	*dest++ = rgb->b;
+	d16 = (uint16*)dest;
+#endif
+}
+
 /**
  * Convert a certain image data to actual output data
  */
@@ -339,43 +366,21 @@ static uint32 recode_img_src_target16to32(scr_coord_val h, PIXVAL16* src, const 
 				if (runlen & TRANSPARENT_RUN) {
 					runlen &= ~TRANSPARENT_RUN;
 					while (runlen--) {
-						if (*src < 0x8020 + (31 * 16)) {
-							uint8* dest8 = (uint8*)dest;
+						if (*src < PIXVAL_TRANSPARENT_END) {
 							// expand transparent player color
 							const uint8 alpha = (*src - 0x8020) % 31;
-							*dest8++ = alpha;
-							memcpy(dest8, rgbmap_current + ((*src - 0x8020) / 31 + 0x8000), 3);
-							dest += 2;
-							src++;
+							write_color(dest, alpha, rgbmap_current + ((*src - 0x8020) / 31 + 0x8000));
 						}
 						else {
-							// other transparent colors are not darkened
-							uint8* dest8 = (uint8*)dest;
-							// expand transparent player color
-							PIXVAL16 col = (*src - 0x8020 - (31 * 16));
-							const uint8 alpha = col % 31;
-							col /= 31;
-							// get rgb
-							// pix = ((rgb >> 14) & 0x0380) | ((rgb >> 9) & 0x0078) | ((rgb >> 5) & 0x07);
-							rgb888_t rgb = {
-								(col & 0x380) >> 4,
-								(col & 0x78) << 1,
-								(col & 0x07) << 5
-							};
-							*dest8++ = alpha;
-							memcpy(dest8, &rgb, 3);
-							dest += 2;
-							src++;
+							dbg->error("Illegal color in image", "$%X", *src);
 						}
+						src++;
 					}
 				}
 				else {
 					// now just convert the color pixels
 					while (runlen--) {
-						uint8* dest8 = (uint8*)dest;
-						*dest8++ = 0;
-						memcpy(dest8, rgbmap_current + (*src++), 3);
-						dest += 2;
+						write_color(dest, 0, rgbmap_current + (*src++) );
 					}
 				}
 				// next clear run or zero = end
@@ -446,7 +451,7 @@ static void recode_base_img(const image_id n, const sint8 player_nr)
 	bool use_zoomed = im.zoom_data[0] && !(im.recode_flags & FLAG_ZOOMABLE);	// zoomed as base!
 	if (IS_16BIT(im)) {
 		PIXVAL16* src = (PIXVAL16*)(use_zoomed ? im.zoom_data[0] : im.node->data[0]);
-		sint16 h = use_zoomed ? im.img.h : im.base.h;
+		sint16 h = use_zoomed ? im.img.h : im.node->h;
 		uint32 len = use_zoomed ? im.zoom_len[0] : im.node->len[0];
 		PIXVAL32*& dest = use_multiplayer ? im.base_player_data[player_nr] : im.base_recoded_data;
 		if (dest == NULL) {
@@ -1156,8 +1161,8 @@ void imagemanager32_t::init()
 
 	calc_base_pal_from_night_shift(0);
 
-	memcpy(specialcolormap_all_day, specialcolormap_day_night, 256 * sizeof(PIXVAL16));
-	memcpy(rgbmap_all_day, rgbmap_day_night, RGBMAPSIZE * sizeof(PIXVAL16));
+	memcpy(specialcolormap_all_day, specialcolormap_day_night, 256 * sizeof(*specialcolormap_day_night));
+	memcpy(rgbmap_all_day, rgbmap_day_night, RGBMAPSIZE * sizeof(*rgbmap_day_night));
 
 }
 

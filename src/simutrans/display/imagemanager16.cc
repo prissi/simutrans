@@ -72,8 +72,9 @@ PIXVAL specialcolormap_all_day[256];
 #define TRANSPARENT_RUN (0x8000u)
 
 #define PIXVAL_SPECIAL_COLOR_START (0x8000)
-#define PIXVAL_TRANSPARENT_START (0x8020+(31*31))
-#define PIXVAL_TRANSPARENT_END (0x8020+(16*31)+(0x3FF*31))
+#define PIXVAL_TRANSPARENT_SPECIAL_START (0x8020+(31*31))
+#define PIXVAL_TRANSPARENT_RGB343_START (0x8020+(31*31))
+#define PIXVAL_TRANSPARENT_END (0x8020+(31*31)+(1024*31))
 
 static int light_level = 0;
 
@@ -344,8 +345,9 @@ static void recode_img_src_target(scr_coord_val h, PIXVAL* src, PIXVAL* target)
 				if (runlen & TRANSPARENT_RUN) {
 					runlen &= ~TRANSPARENT_RUN;
 					while (runlen--) {
-						if (*src < 0x8020 + (31 * 16)) {
-							// expand transparent player color
+						assert(*src >= PIXVAL_TRANSPARENT_SPECIAL_START && *src <= PIXVAL_TRANSPARENT_END);
+						if (*src < PIXVAL_TRANSPARENT_RGB343_START) {
+							// expand transparent special color
 							const uint8 alpha = (*src - 0x8020) % 31;
 							const PIXVAL colour = rgbmap_current[(*src - 0x8020) / 31 + 0x8000];
 
