@@ -278,9 +278,6 @@ static scr_coord_val disp_width         = 640; // pitch (in pixels) of the rende
 static scr_coord_val disp_actual_width  = 640; // window width
 static scr_coord_val disp_height        = 480; // window height
 
-// from imagemanager_t
-extern PIXVAL* rgbmap_current;
-
 // palette colors to PIXVAL
 extern PIXVAL specialcolormap_all_day[256];
 
@@ -1007,7 +1004,8 @@ static inline void pixcopy(PIXVAL *dest, const PIXVAL *src, const PIXVAL * const
 		*dest++ = *src++;
 	}
 }
-
+// from imagemanager_t
+extern PIXVAL rgbmap_day_night[RGBMAPSIZE];
 
 /**
  * Composite semi-transparent pixels that are already in SCREEN space.
@@ -1023,7 +1021,7 @@ static inline void colorpixcopy_screen(PIXVAL* dest, const PIXVAL* src, const PI
 		uint16 aux   = *src++ - 0x8020;
 		uint16 alpha = (aux % 31) + 1;
 		// the transparent colors do not darken, since they darken an already dark landscape => does not matte which colormaps
-		*dest = colors_blend_alpha32(*dest, rgbmap_current[0x8000 + aux / 31], alpha);
+		*dest = colors_blend_alpha32(*dest, rgbmap_day_night[0x8000 + aux / 31], alpha);
 		dest++;
 	}
 }
@@ -1816,7 +1814,7 @@ static void simgraph16_draw_rezoomed_img_blend(const image_id n, scr_coord_val x
 static void simgraph16_draw_rezoomed_img_alpha(const image_id n, const image_id alpha_n, const unsigned alpha_flags, scr_coord_val xp, scr_coord_val yp, const sint8 /*player_nr*/, const FLAGGED_PIXVAL color_index, const bool /*daynight*/, const bool dirty  CLIP_NUM_DEF)
 {
 	img_t* image = imagemanager_t::get_image(n, 0);
-	img_t* alpha_image = imagemanager_t::get_image(alpha_n, 0);
+	img_t* alpha_image = imagemanager_t::get_image(alpha_n, 0, false);
 	if(  image  &&  alpha_image  ) {
        PIXVAL *sp = image->data;
 		// alphamap image uses base data as we don't want to recode

@@ -253,11 +253,29 @@ bool image_reader_t::image_has_valid_data(image_t *image_in) const
 					return false;
 				}
 
+				uint16 is_transparent = *src & TRANSPARENT_RUN;
 				runlen = *src++ & ~TRANSPARENT_RUN;
-				src += runlen;
-
-				if (src >= end) {
-					return false;
+				if (is_transparent) {
+					while (runlen--) {
+						if (src >= end) {
+							return false;
+						}
+						if (*src < 0x8020 && *src >= 0x8020 + (15 + 1024) * 31) {
+							return false;
+						}
+						src++;
+					}
+				}
+				else {
+					while (runlen--) {
+						if (src >= end) {
+							return false;
+						}
+						if (*src < 0x8020 && *src >= 0x8020 + (15 + 1024) * 31) {
+							return false;
+						}
+						src++;
+					}
 				}
 
 				runlen = *src++;

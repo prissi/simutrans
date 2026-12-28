@@ -283,11 +283,10 @@ uint16 *image_writer_t::encode_image16(int x, int y, dimension *dim, int *len)
 uint8* image_writer_t::encode_image32(int x, int y, dimension* dim, int* len, bool break_on_special_colors)
 {
 	int line;
-	uint8* dest;
 	uint8* dest_base = new uint8[img_size * img_size * 4];
 	uint8* colored_run_counter;
 
-	dest = dest_base;
+	uint16 *dest = (uint16 *)dest_base;
 
 	x += dim->xmin;
 	y += dim->ymin;
@@ -298,81 +297,68 @@ uint8* image_writer_t::encode_image32(int x, int y, dimension* dim, int* len, bo
 	for (line = 0; line < img_height; line++) {
 		int row_px_count = 0; // index of the currently handled pixel
 
-		uint32 pix = block_getpix(x + row_px_count, y + line);
-		row_px_count++;
+		while (1) { // read one row, ends with 0 ...
+			uint32 pix = block_getpix(x + row_px_count, y + line);
+			row_px_count++;
 
-		while (1) { // read one row, ends with 3 goto ...
-			uint16 count = 0;
-
-			if (is_transparent(pix)) {
-				// clear_run
-				do {
-					count++;
-					if (row_px_count >= img_width) { // end of line ? => not saving anything
-						goto next_row;
-					}
-					pix = block_getpix(x + row_px_count, y + line);
-					row_px_count++;
-				} while (is_transparent(pix));
-				mem_write_uint16(dest, 0x8000 | count);
+			// first comes always a clear run
+			uint16 count = row_pix_count;
+			while (is_transparent(pix)  &&  row_px_count < img_width) {
+				pix = block_getpix(x + row_px_count, y + line);
+				row_px_count++;
 			}
-			else if (pix < ALPHA_THRESHOLD && pix > 0x00FFFFFFu) {
-				colored_run_counter = dest;
+			if (row_px_count >= img_width) {
+				// end of line, no need for a transparent run
+				break;
+			}
+			*dest++ = 0x8000 + (row_px_count - count);
+
+			count = 0;
+			uint16 has_transparent = 0;
+			uint16* colored_run_counter = dest;
+			while (!is_transparent(pix)) {
+				// write the colored pixel
+				if ((pix & 0xFF000000) > 0 && !has_transparent) {
+					if (count) {
+						*colored_run_counter = endian(uint16(count));
+						*dest++ = endian(uint16(0x8000));
+						colored_run_counter = dest++;
+						count = 0;
+					}
+					has_transparent = 0x8000;
+				}
+				else if ((pix & 0xFF000000) == 0 && has_transparent) {
+					if (count) {
+						*colored_run_counter = endian(uint16(count + has_transparent));
+						*dest++ = endian(uint16(0x8000));
+						colored_run_counter = dest++;
+						count = 0;
+					}
+					has_transparent = 0;
+				}
+				if (break_on_special_colors) {
+					uint16 px = pixrgb_to_pixval(pix);
+					if (px>=0x8000  &&  px < 0x8020 + 31 * 31) {
+						// special color => do 16 bit
+						delete[] dest_base;
+						return NULL;
+					}
+				}
+				memcpy(dest, &pix, 4);
 				dest += 2;
-				// alpha_run
-				do {
-					if (break_on_special_colors) {
-						uint16 px = pixrgb_to_pixval(pix);
-						if (px < 0x8020 + 31*16) {
-							// special color => do 16 bit
-							delete[] dest_base;
-							return NULL;
-						}
-					}
-					mem_write_argb(dest, pix);
-					count++;
-					if (row_px_count >= img_width) { // end of line ? => not saving anything
-						mem_write_uint16(colored_run_counter, 0x4000 | count);
-						goto next_row;
-					}
-					pix = block_getpix(x + row_px_count, y + line);
-					row_px_count++;
-				} while (pix < ALPHA_THRESHOLD && pix > 0x00FFFFFFu);
-				mem_write_uint16(colored_run_counter, 0x4000 | count);
+				count++;
+				if (row_px_count >= img_width) { // end of line ?
+					*colored_run_counter = endian(uint16(count + has_transparent));
+					break;
+				}
+				pix = block_getpix(x + row_px_count, y + line);
+				row_px_count++;
 			}
-			else if (pix <= 0x00FFFFFF) {
-				colored_run_counter = dest;
-				dest += 2;
-				// alpha_run
-				do {
-					if (break_on_special_colors) {
-						uint16 px = pixrgb_to_pixval(pix);
-						if (px >= 0x8000) {
-							// special color => do 16 bit
-							delete[] dest_base;
-							return NULL;
-						}
-					}
-					mem_write_rgb(dest, pix);
-					count++;
-					if (row_px_count >= img_width) { // end of line ? => not saving anything
-						mem_write_uint16(colored_run_counter, count);
-						goto next_row;
-					}
-					pix = block_getpix(x + row_px_count, y + line);
-					row_px_count++;
-				} while (pix <= 0x00FFFFFF);
-				mem_write_uint16(colored_run_counter, count);
-			}
-
 		}
-	next_row:
-		mem_write_uint16(dest, 0);
-
+		*dest++ = 0;
 	}
 
-	*len = dest - dest_base;
-
+	*len = (uint8*)dest - dest_base;
 	return dest_base;
 }
 

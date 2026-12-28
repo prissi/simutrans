@@ -55,7 +55,7 @@ public:
 	static img_t* get_base_image(image_id id, uint8 player_nr);
 
 	// always recoded image (zoomed, daynight)
-	static img_t* get_image(image_id id, uint8 player_nr);
+	static img_t* get_image(image_id id, uint8 player_nr, bool daynight = true);
 
 	static uint32 get_count();
 

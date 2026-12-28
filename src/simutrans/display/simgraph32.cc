@@ -1082,9 +1082,15 @@ static inline uint32 blend_rgb_alpha(uint32 fg, uint32 bg, uint32 inv_a)
 }
 
 
-static PIXVAL simgraph32_blend_colors(PIXVAL background, PIXVAL foreground, int percent_blend)
+// since we blend PIXVAL16 colors, we use the old routine
+static PIXVAL simgraph32_blend_colors(PIXVAL16 background, PIXVAL16 foreground, int percent_blend)
 {
-	return uint32_to_pixval(blend_rgb_alpha(pixval_to_uint32(foreground), pixval_to_uint32(background), percent_blend << 3));
+	uint alpha = (percent_blend * 32) / 100;
+	uint32 b = ((background << 16) | background) & MASK_32;
+	uint32 f = ((foreground << 16) | foreground) & MASK_32;
+	uint32 r = ((f * alpha + (32 - alpha) * b) >> 5) & MASK_32;
+	return r | (r >> 16);
+//	return uint32_to_pixval(blend_rgb_alpha(pixval_to_uint32(foreground), pixval_to_uint32(background), (percent_blend*255)/100));
 }
 
 
@@ -1638,9 +1644,9 @@ static void display_img_blend_wc(scr_coord_val h, const scr_coord_val xp, const 
  */
 static void simgraph32_draw_rezoomed_img_blend(const image_id n, scr_coord_val xp, scr_coord_val yp, const signed char /*player_nr*/, const FLAGGED_PIXVAL color_index, const bool /*daynight*/, const bool dirty  CLIP_NUM_DEF)
 {
-	const uint32 argb = pixval_to_uint32(color_index) | (color_index & 0xFF000000u);
 	// we use function pointer for the blend runs for the moment ...
-	const uint8 level = get_transparency_level(color_index);
+	const uint8 level = get_transparency_level(color_index)*63;
+	const uint32 argb = pixval_to_uint32(color_index) | (level*0x01000000ul);
 	if(img_t *image=imagemanager32_t::get_image(n,0)) {
        PIXVAL *sp = image->data;
 
@@ -1705,17 +1711,19 @@ inline static void alpha(uint32* dest, const PIXVAL16* src, const uint16* alpham
 	while (dest < end) {
 		// read mask components - always 15bpp
 		uint32 alpha_m = read_u32(alphamap) & alpha_mask;
-		uint8 alpha = (alpha_mask >> 16) + ((alpha_mask >> 8) & 0x00FF) + alpha_m & 0xFF;;
+		uint8 alpha = (alpha_m >> 16) + ((alpha_m >> 8) & 0x00FF) + alpha_m & 0xFF;
+		alpha = 255 - alpha;
 		if (alpha <= 250) {
 			// not transparent
 			if (alpha > 4) {
-				*dest++ = blend_rgb_alpha(read_u32(src), *dest, alpha);
+				*dest = blend_rgb_alpha(read_u32(src), *dest, alpha);
 			}
 			else {
 				// opaque
-				*dest++ = read_u32(src);
+				*dest = read_u32(src);
 			}
 		}
+		dest++;
 		src += 2;
 		alphamap += 2;
 	}
@@ -1726,6 +1734,7 @@ inline static void alpha(uint32* dest, const PIXVAL16* src, const uint16* alpham
 // draw image sp but used apha value from the r/g/b channel
 static void display_img_alpha_wc(scr_coord_val h, const scr_coord_val xp, const scr_coord_val yp, const PIXVAL16* sp, const PIXVAL16* alphamap, const uint32 alpha_mask CLIP_NUM_DEF)
 {
+	const PIXVAL16* ib = sp, *ab = alphamap;
 	if (h > 0) {
 		uint32* tp = textur + yp * disp_width;
 
@@ -1736,6 +1745,7 @@ static void display_img_alpha_wc(scr_coord_val h, const scr_coord_val xp, const 
 			uint16 runlen = *sp++;
 			alphamap++;
 
+			assert(sp - ib == alphamap - ab);
 			do {
 				// we start with a clear run
 				xpos += runlen;
@@ -1750,6 +1760,7 @@ static void display_img_alpha_wc(scr_coord_val h, const scr_coord_val xp, const 
 					const int len = (CR.clip_rect.xx - xpos >= runlen ? runlen : CR.clip_rect.xx - xpos);
 					alpha(tp + xpos + left, sp + left*2, alphamap + left*2, alpha_mask, len - left);
 				}
+				assert(sp - ib == alphamap - ab);
 
 				sp += runlen*2;
 				alphamap += runlen*2;
@@ -1777,7 +1788,7 @@ static uint32 get_alpha_mask(const unsigned alpha_flags)
 static void simgraph32_draw_rezoomed_img_alpha(const image_id n, const image_id alpha_n, const unsigned alpha_flags, scr_coord_val xp, scr_coord_val yp, const sint8 /*player_nr*/, const FLAGGED_PIXVAL color_index, const bool /*daynight*/, const bool dirty  CLIP_NUM_DEF)
 {
 	img_t* image = imagemanager32_t::get_image(n, 0);
-	img_t* alpha_image = imagemanager32_t::get_image(alpha_n, 0);
+	img_t* alpha_image = imagemanager32_t::get_image(alpha_n, 0, false); // all day!
 	uint32 alpha_mask = get_alpha_mask(alpha_flags);
 	if(  image  &&  alpha_image  ) {
        PIXVAL *sp = image->data;
@@ -1816,10 +1827,10 @@ static void simgraph32_draw_rezoomed_img_alpha(const image_id n, const image_id 
 				do {
 					// clear run + colored run + next clear run
 					sp++;
-					sp += ((*sp) & (~TRANSPARENT_RUN))*2;
-					sp++;
 					alphamap++;
-					alphamap += ((*alphamap) & (~TRANSPARENT_RUN))*2;
+					sp += ((*sp) & (~TRANSPARENT_RUN)) * 2;
+					alphamap += ((*alphamap) & (~TRANSPARENT_RUN)) * 2;
+					sp++;
 					alphamap++;
 				} while(  *sp  );
 				sp++;
