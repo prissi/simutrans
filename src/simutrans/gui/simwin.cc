@@ -1917,7 +1917,9 @@ void win_poll_event(event_t* const ev)
 				rdwr_all_win( &dlg );
 			}
 		}
-		wl->set_dirty();
+		// "reload" toolbar[0] main menu
+		tool_t::toolbar_tool[0]->update(world()->get_active_player());
+		gfx->mark_screen_dirty();
 		ev->ev_class = IGNORE_EVENT;
 		ticker::redraw();
 	}

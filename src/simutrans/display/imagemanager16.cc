@@ -270,10 +270,10 @@ void imagemanager_t::set_light_color(int light_idx, rgb888_t day_colour, rgb888_
 
 // Flags for recoding
 #define FLAG_HAS_PLAYER_COLOR (1)
-#define FLAG_HAS_TRANSPARENT_COLOR (2)
+//#define FLAG_HAS_TRANSPARENT_COLOR (2)
 #define FLAG_ZOOMABLE (4)
 #define FLAG_REZOOM (8)
-#define FLAG_DAY_RECODED (16)
+//#define FLAG_DAY_RECODED (16)
 
 
 struct imd {
@@ -376,8 +376,9 @@ static void recode_img(const image_id n, const sint8 player_nr, bool daynight)
 
 	PIXVAL* src = im.zoom_data ? im.zoom_data : (PIXVAL*)im.node->data[0];
 	PIXVAL* &dest = (im.recode_flags&FLAG_HAS_PLAYER_COLOR) ? im.player_data[player_nr] : im.recoded_data;
-	if (dest == NULL) {
-		dest = MALLOCN(PIXVAL, im.zoom_data ? im.zoom_len : im.node->len[0]/2);
+	if (!dest) {
+		// rezoom frees this
+		dest = MALLOCN(PIXVAL, im.zoom_data ? im.zoom_len : im.node->len[0] / 2);
 	}
 	recode_img_src_target(im.img.h, src, dest, activate_player_color(player_nr, daynight));
 	im.player_flags &= ~(1 << player_nr);
@@ -400,16 +401,19 @@ static void recode_base_img(const image_id n, const sint8 player_nr)
 	}
 #endif
 	bool use_multiplayer = im.recode_flags & FLAG_HAS_PLAYER_COLOR;
-	if (use_multiplayer && im.base_player_data == NULL) {
-		im.base_player_data = (PIXVAL**)MALLOCN(PIXVAL*, MAX_PLAYER_COUNT);
-		memset(im.base_player_data, 0, sizeof(PIXVAL*) * MAX_PLAYER_COUNT);
+	if (use_multiplayer) {
+		if (im.base_player_data == NULL) {
+			im.base_player_data = (PIXVAL**)MALLOCN(PIXVAL*, MAX_PLAYER_COUNT);
+			memset(im.base_player_data, 0, sizeof(PIXVAL*) * MAX_PLAYER_COUNT);
+		}
 	}
 	bool use_zoomed = im.zoom_data && !(im.recode_flags & FLAG_ZOOMABLE);	// zoomed as base!
 	PIXVAL* src = use_zoomed ? im.zoom_data : (PIXVAL*)im.node->data[0];
 	sint16 h = use_zoomed ? im.img.h : im.base.h;
 	uint32 len = use_zoomed ? im.zoom_len : im.node->len[0]/2;
 	PIXVAL*& dest = use_multiplayer ? im.base_player_data[player_nr] : im.base_recoded_data;
-	if (dest == NULL) {
+	if (!dest) {
+		// fit_to_width frees this
 		dest = MALLOCN(PIXVAL, len);
 	}
 	// contains now the player color for day ...
@@ -504,9 +508,6 @@ static void rezoom_img(const image_id n, const uint8 zoom_factor)
 #endif
 		// we may need night conversion afterwards
 		img.player_flags = 0xFFFF; // recode all player colors
-		if ((img.recode_flags & FLAG_ZOOMABLE) == 0) {
-			img.base_player_flags = 0xFFFF; // recode all base player colors
-		}
 
 		//  we recalculate the len (since it may be larger than before)
 		// thus we have to free the old caches
@@ -1050,12 +1051,27 @@ void imagemanager_t::fit_img_to_width(const image_id n, sint16 new_w)
 	if (n < images.get_count()) {
 		imd &image = images[n];
 		if (image.base.h > 0 && image.img.w != new_w) {
-			for (int i = 0; i <= MAX_ZOOM_FACTOR; i++) {
-				int zoom_w = (image.base.w * g_simgraph16.zoom_num[i]) / g_simgraph16.zoom_den[i];
+			for (int i = 0; i<=MAX_ZOOM_FACTOR; i++) {
+				int zoom_w = (image.node->w * g_simgraph16.zoom_num[i]) / g_simgraph16.zoom_den[i];
 				if (zoom_w <= new_w) {
 					uint8 old_zoom_flag = image.recode_flags & FLAG_ZOOMABLE;
 					image.recode_flags |= FLAG_REZOOM | FLAG_ZOOMABLE;
 					rezoom_img(n, i);
+					if (image.recode_flags & FLAG_HAS_PLAYER_COLOR) {
+						if (image.base_player_data) {
+							for (uint8 i = 0; i < MAX_PLAYER_COUNT; i++) {
+								if (image.base_player_data[i] != NULL) {
+									free(image.base_player_data[i]);
+									image.base_player_data[i] = NULL;
+								}
+							}
+						}
+					}
+					else {
+						free(image.base_recoded_data);
+						image.base_recoded_data = NULL;
+					}
+					image.base_player_flags = 0xFFFF;
 					image.recode_flags &= ~FLAG_ZOOMABLE;
 					image.recode_flags |= old_zoom_flag;
 					return;
@@ -1164,7 +1180,7 @@ img_t* imagemanager_t::get_base_image(image_id id, uint8 player_nr)
 			recode_base_img(id, player_nr);
 		}
 		// zoomed or not?
-		img_t& im = (image.recode_flags & FLAG_ZOOMABLE || image.zoom_data == NULL) ? image.base : image.img;
+		img_t& im = (image.recode_flags & FLAG_ZOOMABLE) ? image.base : image.img;
 		im.data = (image.recode_flags & FLAG_HAS_PLAYER_COLOR) ? image.base_player_data[player_nr] : image.base_recoded_data;
 		return &im;
 	}
@@ -1248,7 +1264,7 @@ image_id imagemanager_t::register_image(const image_t* image_in)
 				// clear run .. nothing to do
 				runlen = *src++;
 				if (runlen & TRANSPARENT_RUN) {
-					image.recode_flags |= FLAG_HAS_TRANSPARENT_COLOR;
+					//image.recode_flags |= FLAG_HAS_TRANSPARENT_COLOR;
 					runlen &= ~TRANSPARENT_RUN;
 				}
 				// no this many color pixel
