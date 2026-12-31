@@ -10,8 +10,6 @@
 #include "../simconst.h"
 #include "../simtypes.h"
 
-typedef uint16 PIXVAL16;
-
 struct img_t {
 	sint16 x; // current (zoomed) min x offset
 	sint16 y; // current (zoomed) min y offset

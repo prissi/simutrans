@@ -24,7 +24,7 @@
 #endif
 
 
-#define IMG_VERSION 3
+#define IMG_VERSION 4
 
 
 struct dimension
@@ -139,9 +139,6 @@ static void init_dim(uint32 *image, dimension *dim, int img_size)
 	int x,y;
 	bool found = false;
 
-	dim->ymin = dim->xmin = img_size;
-	dim->ymax = dim->xmax = 0;
-
 	for (y = 0; y < img_size; y++) {
 		for (x = 0; x < img_size; x++) {
 			if(  !is_transparent(image[x + y * img_size])  ) {
@@ -165,26 +162,21 @@ static void init_dim(uint32 *image, dimension *dim, int img_size)
  * Encodes an image into a sprite data structure, considers
  * special colors.
  */
-uint16 *image_writer_t::encode_image16(int x, int y, dimension *dim, int *len)
+uint16 *image_writer_t::encode_image16(uint32 *src, dimension *dim, int *len)
 {
-	int line;
 	uint16 *dest;
 	uint16 *dest_base = new uint16[img_size * img_size * 2];
 	uint16 *colored_run_counter;
 
+	const int x = dim->xmin;
+	const int max_width  = dim->xmax - dim->xmin + 1;
+
 	dest = dest_base;
-
-	x += dim->xmin;
-	y += dim->ymin;
-
-	const int img_width  = dim->xmax - dim->xmin + 1;
-	const int img_height = dim->ymax - dim->ymin + 1;
-
-	for(  line = 0;  line < img_height;  line++  ) {
+	for(  int line = dim->ymin;  line <= dim->ymax;  line++  ) {
 		int row_px_count = 0; // index of the currently handled pixel
 		uint16 clear_colored_run_pair_count = 0;
 
-		uint32 pix = block_getpix( x + row_px_count, y + line );
+		uint32 pix = src[x + row_px_count + line * img_size];
 		row_px_count++;
 
 		do { // read one row
@@ -193,10 +185,10 @@ uint16 *image_writer_t::encode_image16(int x, int y, dimension *dim, int *len)
 			// read transparent pixels
 			while(  is_transparent(pix)  ) {
 				count ++;
-				if (row_px_count >= img_width) { // end of line ?
+				if (row_px_count >= max_width) { // end of line ?
 					break;
 				}
-				pix = block_getpix( x + row_px_count, y + line );
+				pix = src[x + row_px_count + line * img_size];
 				row_px_count++;
 			}
 			// write number of transparent pixels
@@ -230,10 +222,10 @@ uint16 *image_writer_t::encode_image16(int x, int y, dimension *dim, int *len)
 				}
 				*dest++ = endian(uint16(pixval));
 				count++;
-				if (row_px_count >= img_width) { // end of line ?
+				if (row_px_count >= max_width) { // end of line ?
 					break;
 				}
-				pix = block_getpix( x + row_px_count, y + line );
+				pix = src[x + row_px_count + line * img_size];
 				row_px_count++;
 			}
 
@@ -249,7 +241,7 @@ uint16 *image_writer_t::encode_image16(int x, int y, dimension *dim, int *len)
 				*colored_run_counter = endian(uint16(count + has_transparent));
 				clear_colored_run_pair_count++;
 			}
-		} while(  row_px_count < img_width  );
+		} while(  row_px_count < max_width);
 
 		*dest++ = 0;
 	}
@@ -273,52 +265,60 @@ uint16 *image_writer_t::encode_image16(int x, int y, dimension *dim, int *len)
  * Encodes an image into a 32 bit data struct
  * may fail on special colorsspecial colors.
  *
- * the data are rle encoded
- * rle is either
- * 0x8000+count : clear run (transparent)
- * 0x4000+count : alpha run, followed by count argb 4 byte data
- * 0x0000+count : color_run, followed by count rgb 3 byte data
- * end of row marked by 0x0000
+ * the data are rle encoded same as 16 bit
+ * alternating tansparent run then
+ * either 0x8000+x for alpha run, followed by and opaque run
+ * or opaque run either followed by alpha run or a transparent run (got first line)
+ * end of row marked by 0x0000 for transparent run
  */
-uint8* image_writer_t::encode_image32(int x, int y, dimension* dim, int* len, bool break_on_special_colors)
+uint16* image_writer_t::encode_image32(uint32 *src, dimension* dim, int* len, bool break_on_special_colors)
 {
-	int line;
-	uint8* dest_base = new uint8[img_size * img_size * 4];
-	uint8* colored_run_counter;
+	uint16* dest;
+	uint16* dest_base = new uint16[img_size * img_size * 4];
+	uint16* colored_run_counter;
 
-	uint16 *dest = (uint16 *)dest_base;
+	const int x = dim->xmin;
+	const int max_width = dim->xmax - dim->xmin + 1;
 
-	x += dim->xmin;
-	y += dim->ymin;
-
-	const int img_width = dim->xmax - dim->xmin + 1;
-	const int img_height = dim->ymax - dim->ymin + 1;
-
-	for (line = 0; line < img_height; line++) {
+	dest = dest_base;
+	for (int line = dim->ymin; line <= dim->ymax; line++) {
 		int row_px_count = 0; // index of the currently handled pixel
+		uint16 clear_colored_run_pair_count = 0;
 
-		while (1) { // read one row, ends with 0 ...
-			uint32 pix = block_getpix(x + row_px_count, y + line);
-			row_px_count++;
+		uint32 pix = src[x + row_px_count + line * img_size];
+		row_px_count++;
 
-			// first comes always a clear run
-			uint16 count = row_pix_count;
-			while (is_transparent(pix)  &&  row_px_count < img_width) {
-				pix = block_getpix(x + row_px_count, y + line);
+		do { // read one row
+			uint16 count = 0;
+
+			// read transparent pixels
+			while (is_transparent(pix)) {
+				count++;
+				if (row_px_count >= max_width) { // end of line ?
+					break;
+				}
+				pix = src[x + row_px_count + line * img_size];
 				row_px_count++;
 			}
-			if (row_px_count >= img_width) {
-				// end of line, no need for a transparent run
-				break;
-			}
-			*dest++ = 0x8000 + (row_px_count - count);
+			// write number of transparent pixels
+			*dest++ = endian(count);
 
+			// position to write number of colored pixels to
+			colored_run_counter = dest++;
 			count = 0;
+
 			uint16 has_transparent = 0;
-			uint16* colored_run_counter = dest;
 			while (!is_transparent(pix)) {
+				uint16 pixval = pixrgb_to_pixval(pix);
+				if (break_on_special_colors) {
+					if (pixval >= 0x8000 && pixval <= 0x8020 + (31 * 31)) {
+						// using special colors => need 16 bit encoding
+						delete[] dest_base;
+						return NULL;
+					}
+				}
 				// write the colored pixel
-				if ((pix & 0xFF000000) > 0 && !has_transparent) {
+				if (pixval > 0x8020 && !has_transparent) {
 					if (count) {
 						*colored_run_counter = endian(uint16(count));
 						*dest++ = endian(uint16(0x8000));
@@ -327,7 +327,7 @@ uint8* image_writer_t::encode_image32(int x, int y, dimension* dim, int* len, bo
 					}
 					has_transparent = 0x8000;
 				}
-				else if ((pix & 0xFF000000) == 0 && has_transparent) {
+				else if (pixval < 0x8020 && has_transparent) {
 					if (count) {
 						*colored_run_counter = endian(uint16(count + has_transparent));
 						*dest++ = endian(uint16(0x8000));
@@ -336,31 +336,42 @@ uint8* image_writer_t::encode_image32(int x, int y, dimension* dim, int* len, bo
 					}
 					has_transparent = 0;
 				}
-				if (break_on_special_colors) {
-					uint16 px = pixrgb_to_pixval(pix);
-					if (px>=0x8000  &&  px < 0x8020 + 31 * 31) {
-						// special color => do 16 bit
-						delete[] dest_base;
-						return NULL;
-					}
+				if (!has_transparent) {
+					pix &= 0x00FFFFFFul;
 				}
-				memcpy(dest, &pix, 4);
+				pix = endian(uint32(pix));
+				memcpy(dest, &pix, sizeof(uint32));
 				dest += 2;
 				count++;
-				if (row_px_count >= img_width) { // end of line ?
-					*colored_run_counter = endian(uint16(count + has_transparent));
+				if (row_px_count >= max_width) { // end of line ?
 					break;
 				}
-				pix = block_getpix(x + row_px_count, y + line);
+				pix = src[x + row_px_count + line * img_size];
 				row_px_count++;
 			}
-		}
+
+			/*
+			 * If it is not the first clear-colored-run pair and its colored run is empty
+			 * --> it is superfluous and can be removed by rolling back the pointer
+			 */
+			if (clear_colored_run_pair_count > 0 && count == 0) {
+				dest -= 2;
+				// this only happens at the end of a line, so no need to increment clear_colored_run_pair_count
+			}
+			else {
+				*colored_run_counter = endian(uint16(count + has_transparent));
+				clear_colored_run_pair_count++;
+			}
+		} while (row_px_count < max_width);
+
 		*dest++ = 0;
 	}
 
-	*len = (uint8*)dest - dest_base;
+	*len = dest - dest_base;
+
 	return dest_base;
 }
+
 
 
 bool image_writer_t::block_load(const char *fname)
@@ -464,8 +475,12 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 		uint8 flags = 0;
 	} image;
 	dimension dim;
+	uint32  *image_data[MAX_PIX] = { NULL,NULL,NULL };
 	void* pixdata[MAX_PIX] = { NULL,NULL,NULL };
 	uint32 pixlen[MAX_PIX] = { 0,0,0 };
+
+	dim.ymin = dim.xmin = img_size;
+	dim.ymax = dim.xmax = 0;
 
 	// if first char is a '>' then this image is not zoomable
 	if(  an_imagekey[0] == '>'  ) {
@@ -475,6 +490,9 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 	else {
 		image.flags = true;
 	}
+
+	// remove everything after comments like #
+	an_imagekey = an_imagekey.substr(0, an_imagekey.find("%"));
 	bool check_16bit = an_imagekey.find('|') == std::string::npos;
 	if (an_imagekey[0] == '|') {
 		an_imagekey = an_imagekey.substr(1);
@@ -508,9 +526,14 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 
 			int i = numkey.find('.');
 			if(  i == -1  ) {
-				char reason[1024];
-				sprintf(reason, "no image number in %s", imagekey.c_str() );
-				throw obj_pak_exception_t("image_writer_t", reason);
+				if (index == 0) {
+					char reason[1024];
+					sprintf(reason, "no image number in %s", imagekey.c_str());
+					throw obj_pak_exception_t("image_writer_t", reason);
+				}
+				else {
+					// ignore silently
+				}
 			}
 			numkey = numkey.substr(i+1);
 
@@ -536,9 +559,15 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 
 			// Load complete file
 			if (!block_load(imagekey.c_str())) {
-				char reason[1024];
-				sprintf(reason, "cannot open %s", imagekey .c_str());
-				throw obj_pak_exception_t("image_writer_t", reason);
+				if (index == 0) {
+					char reason[1024];
+					sprintf(reason, "cannot open %s", imagekey.c_str());
+					throw obj_pak_exception_t("image_writer_t", reason);
+				}
+				else {
+					dbg->warning("image_writer_t::write_obj", "Ignoreing \"%s\"", imagekey.c_str());
+					break;
+				}
 			}
 
 			if (col == -1) {
@@ -554,46 +583,46 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 			col *= img_size;
 
 			// Temp. read image and determine drawing area.
-			uint32 *image_data = new uint32[img_size * img_size];
+			image_data[index] = new uint32[img_size * img_size];
+			bool empty = true;
 			for (int x = 0; x < img_size; x++) {
 				for (int y = 0; y < img_size; y++) {
-					image_data[x + y * img_size] = block_getpix(x + col, y + row);
+					uint32 pix = block_getpix(x + col, y + row);
+					empty &= is_transparent(pix);
+					image_data[index][x + y * img_size] = pix;
 				}
 			}
 
-			if (index == 0) {
-				// subsequent images must be same size!
-				init_dim(image_data, &dim, img_size);
+			if (empty) {
+				delete [] image_data[index];
+				image_data[index] = 0;
+				if (index == 0) {
+					// empty first => all empty
+					break;
+				}
 			}
-			delete [] image_data;
 
-			image.x += dim.xmin;
-			image.y += dim.ymin;
-			image.w = dim.xmax - dim.xmin + 1;
-			image.h = dim.ymax - dim.ymin + 1;
-
-			if (image.h > 0) {
+			// subsequent images may be larger, so we do this later
+			if (check_16bit) {
+				// only one image for sure
+				init_dim(image_data[0], &dim, img_size);
 				int len;
-				if (check_16bit) {
-					pixdata[index] = encode_image32(col, row, &dim, &len, true);
-					pixlen[index] = len;
-					if (pixdata[index] == 0) {
-						// we have special colors => use 16 bit
-						dbg->warning("Endocding as 16 bit because of special colors (overide with |)","%s.%s", imagekey.c_str(), numkey.c_str());
-						pixdata[index] = encode_image16(col, row, &dim, &len);
-						pixlen[index] = len*2;	// because it is saved in unit16
-						image.flags |= image_t::IMG_IS_16BIT;
-					}
+#if IMG_VERSION >= 4
+				pixdata[0] = encode_image32(image_data[0], &dim, &len, true);
+#endif
+				if (!pixdata[0]) {
+					// we have special colors => use 16 bit
+					dbg->warning("Endocding as 16 bit because of special colors (overide with |)", "%s.%s", imagekey.c_str(), numkey.c_str());
+					pixdata[0] = encode_image16(image_data[0], &dim, &len);
+					pixlen[0] = len;	// because it is saved in unit16
+#if IMG_VERSION >= 4
+					image.flags |= image_t::IMG_IS_16BIT;
+#endif
 				}
 				else {
-					pixdata[index] = encode_image32(col, row, &dim, &len, false);
-					pixlen[index] = len;
+					pixlen[0] = len;
 				}
 			}
-			dbg->debug( "", "image[%3u] =%-30s %-20s %5u %5u %5u %5u %5u %6u $%4x", index, an_imagekey.c_str(), imagekey.c_str(), col, row, image.x, image.y, image.w, image.h, image.flags );
-		}
-		else {
-			dbg->debug( "", "image[%3u] =%-30s %-20s %5u %5u %5u %5u %5u %6u $%4X", index, an_imagekey.c_str(), imagekey.c_str(), 0, 0, image.x, image.y, image.w, image.h, image.flags );
 		}
 
 #if IMG_VERSION == 0
@@ -665,20 +694,49 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 	}
 
 #if IMG_VERSION == 4
-	obj_node_t node(this, 9 + 4 * MAX_PIX + pixlen[0] + pixlen[1] + pixlen[2] + pixlen[3], &parent);
+	if (pixlen[0] == 0) {
+		// not yet encoded => 32 bit image
+		// need to get max dimensions
+		for (int index = 0; index < MAX_PIX; index++) {
+			if (image_data[index]) {
+				init_dim(image_data[index], &dim, img_size);
+			}
+		}
+		if (dim.xmax > dim.xmin) {
+			// has valid data
+			for (int index = 0; index < MAX_PIX; index++) {
+				if (image_data[index]) {
+					int len;
+					pixdata[index] = encode_image32(image_data[0], &dim, &len, false);
+					pixlen[index] = len;
+				}
+			}
+		}
+	}
+
+	// same size for all images (so we can blend easier)
+	image.x = dim.xmin;
+	image.y = dim.ymin;
+	image.w = dim.xmax - dim.xmin + 1;
+	image.h = dim.ymax - dim.ymin + 1;
+
+	obj_node_t node(this, 10 + 4 * MAX_PIX + pixlen[0]*2 + pixlen[1]*2 + pixlen[2]*2, &parent);
 	node.write_uint16(outfp, image.x);
 	node.write_uint16(outfp, image.y);
 	node.write_uint16(outfp, image.w);
+	node.write_uint8(outfp, IMG_VERSION);
 	node.write_uint16(outfp, image.h);
 	node.write_uint8(outfp, image.flags);
-	node.write_uint32(outfp, pixlen[0]);
-	node.write_bytes(outfp, pixlen[0], pixdata[0]);
-	node.write_uint32(outfp, pixlen[1]);
-	node.write_bytes(outfp, pixlen[1], pixdata[1]);
-	node.write_uint32(outfp, pixlen[2]);
-	node.write_bytes(outfp, pixlen[2], pixdata[2]);
-	node.write_uint32(outfp, pixlen[3]);
-	node.write_bytes(outfp, pixlen[3], pixdata[3]);
+	for (int index = 0; index < MAX_PIX; index++) {
+		node.write_uint32(outfp, pixlen[index]);
+		node.write_bytes(outfp, pixlen[index]*2, pixdata[index]);
+	}
 	node.check_and_write_header(outfp);
 #endif
+	for (int index = 0; index < MAX_PIX; index++) {
+		if (image_data[index]) {
+			delete[] image_data[index];
+		}
+	}
 }
+

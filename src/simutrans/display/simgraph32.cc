@@ -1875,7 +1875,7 @@ static void simgraph32_draw_base_img_blend(const image_id n, scr_coord_val xp, s
 			return;
 		}
 
-		const uint32 argb = pixval_to_uint32(color_index) | (color_index & 0xFF000000u);
+		const uint32 argb = pixval_to_uint32(color_index) | (0xFF0000-(color_index & 0xFF000000u));
 		PIXVAL16 *sp = image->data;
 
 		// must the height be reduced?
@@ -1954,13 +1954,13 @@ static void simgraph32_draw_base_img_alpha(const image_id n, const image_id alph
 				do {
 					// clear run + colored run + next clear run
 					sp++;
-					sp += (*sp) & (~TRANSPARENT_RUN);
+					sp += ((*sp) & (~TRANSPARENT_RUN)) * 2;
 					sp++;
 				} while(  *sp  );
 				do {
 					// clear run + colored run + next clear run
 					alphamap++;
-					alphamap += (*alphamap) & (~TRANSPARENT_RUN);
+					alphamap += ((*alphamap) & (~TRANSPARENT_RUN)) * 2;
 					alphamap++;
 				} while(  *alphamap  );
 				sp++;
@@ -1975,8 +1975,7 @@ static void simgraph32_draw_base_img_alpha(const image_id n, const image_id alph
 			if(  dirty  ) {
 				simgraph32_mark_rect_dirty_wc( x, y, x + w - 1, y + h - 1 );
 			}
-//			display_img_alpha_wc( h, x, y, sp, alphamap, get_alpha_mask(alpha_flags), color CLIP_NUM_PAR );
-			assert(0);
+			display_img_alpha_wc( h, x, y, sp, alphamap, get_alpha_mask(alpha_flags) CLIP_NUM_PAR );
 		}
 	} // number ok
 }

@@ -32,6 +32,7 @@ const int totalslopes = 81;
 /* combines a texture and a lightmap
  * just weights all pixels by the lightmap
  * @param binary if true, then a binary decision is made: if lightmap is grey then take original pixel, if not set to black
+ * ALL IMAGES MUST BE RECTANGLES OF SAME SIZE!
  */
 static image_t* create_textured_tile(const image_t* image_lightmap, const image_t* image_texture, bool binary = false)
 {
@@ -43,51 +44,44 @@ static image_t* create_textured_tile(const image_t* image_lightmap, const image_
 
 	image_t *image_dest = image_lightmap->copy_rotate(0);
 #if COLOUR_DEPTH != 0
-	if (image_dest->flags & image_t::IMG_IS_16BIT) {
-		STORED_PIXVAL* dest = (STORED_PIXVAL *)image_dest->data[0];
-		STORED_PIXVAL const* const texture = (const STORED_PIXVAL*)image_texture->data[0];
-		assert(image_texture->get_pic()->flags & image_t::IMG_IS_16BIT);
-		sint16        const x_y     = image_texture->get_pic()->w;
-		// now mix the images
-		for (int j = 0; j < image_dest->get_pic()->h; j++) {
-			sint32 x = *dest++;
-			assert(x >= 0);
-			const sint32 offset = (image_dest->get_pic()->y + j - image_texture->get_pic()->y) * (x_y + 3) + 2; // position of the pixel in a rectangular map
-			do
-			{
-				sint16 runlen = *dest++;
-				assert(runlen >= 0);
-				for(int i=0; i<runlen; i++) {
-					if (!binary) {
-						assert(offset+x>0);
-						image_t::RGBA mix_rgba = image_texture->get_rgba(texture[offset+x]);
-						image_t::RGBA rgba = image_dest->get_rgba(*dest);
+	STORED_PIXVAL* dest = image_dest->data[0];
+	STORED_PIXVAL const* const texture = image_texture->data[0];
+	const sint16 dpw = image_dest->flags & image_t::IMG_IS_16BIT ? 1 : 2;
+	const sint16 tpw = image_texture->flags & image_t::IMG_IS_16BIT ? 1 : 2;
+	const sint16 x_y = image_texture->get_pic()->w;
+	// now mix the images
+	for (int j = 0; j < image_dest->get_pic()->h; j++) {
+		sint16 x = *dest++;
+		assert(x >= 0  &&  x<=x_y);
+		const sint32 offset = (image_dest->get_pic()->y + j - image_texture->get_pic()->y) * (x_y*tpw + 3) + 2; // position of the pixel in a rectangular map
+		do
+		{
+			sint16 runlen = *dest++;
+			assert(runlen >= 0  &&  x + runlen <= x_y);
+			for(int i=0; i<runlen; i++) {
+				if (!binary) {
+					assert(offset+x>0);
+					image_t::ARGB mix_rgba = image_texture->get_argb(texture+offset+x+tpw);
+					image_t::ARGB rgba = image_dest->get_argb(dest);
 
-						uint16 rc = (rgba.r * (uint16)mix_rgba.r) / 128u;
-						rgba.r = (rc > 255) ? 255 : rc;
-						uint16 gc = (rgba.g * (uint16)mix_rgba.g) / 128u;
-						rgba.g = (gc > 255) ? 255 : gc;
-						uint16 bc = (rgba.b * (uint16)mix_rgba.b) / 128u;
-						rgba.b = (bc > 255) ? 255 : bc;
-						rgba.a = 0;	// ignore alpha for light blending
-
-						// always an ordinary RGB555 colour: a mixed colour that happens to equal
-						// a player or light colour must not become one
-						*dest++ = ((rgba.r & 0xF8) << 7) | ((rgba.g & 0xF8) << 2) | (rgba.b >> 3);
-					}
-					else {
-						*dest++ = texture[offset + x];
-					}
-					x ++;
+					uint16 rc = (rgba.r * (uint16)mix_rgba.r) / 128u;
+					rgba.r = (rc > 255) ? 255 : rc;
+					uint16 gc = (rgba.g * (uint16)mix_rgba.g) / 128u;
+					rgba.g = (gc > 255) ? 255 : gc;
+					uint16 bc = (rgba.b * (uint16)mix_rgba.b) / 128u;
+					rgba.b = (bc > 255) ? 255 : bc;
+					rgba.a = 0;	// ignore alpha for light blending
+					image_dest->write_argb(dest, rgba);
 				}
-				x += *dest;
-			} while(  (*dest++)!=0 );
-		}
-		assert(dest - (STORED_PIXVAL*)image_dest->data[0] == (ptrdiff_t)image_dest->get_pic()->len[0]/2);
+				else {
+					image_dest->write_argb(dest, image_texture->get_argb(texture+offset+x*tpw));
+				}
+				x ++;
+			}
+			x += *dest;
+		} while(  (*dest++)!=0 );
 	}
-	else {
-		dbg->fatal("no 32 bit images", "");	
-	}
+	assert(dest - (STORED_PIXVAL*)image_dest->data[0] == (ptrdiff_t)image_dest->get_pic()->len[0]);
 #else
 	(void)image_texture;
 	(void)binary;
@@ -111,138 +105,130 @@ static image_t* create_alpha_tile(const image_t* image_lightmap, slope_t::type s
 		return image_dest;
 	}
 
-	if (image_lightmap->flags & image_t::IMG_IS_16BIT) {
+	assert(image_alphamap->get_pic()->w == image_alphamap->get_pic()->h);
 
-		assert(image_alphamap->get_pic()->w == image_alphamap->get_pic()->h);
-		assert(image_alphamap->flags & image_t::IMG_IS_16BIT);
+	image_t *image_dest = image_lightmap->copy_rotate(0);
 
-		image_t *image_dest = image_lightmap->copy_rotate(0);
+	STORED_PIXVAL const* const alphamap  = (const STORED_PIXVAL *)image_alphamap->data[0];
+	const sint32 x_y     = image_dest->get_pic()->w;
+	const sint32 mix_x_y = image_alphamap->get_pic()->w;
+	sint16 tile_x, tile_y;
 
-		STORED_PIXVAL const* const alphamap  = (const STORED_PIXVAL *)image_alphamap->data[0];
-		const sint32 x_y     = image_dest->get_pic()->w;
-		const sint32 mix_x_y = image_alphamap->get_pic()->w;
-		sint16 tile_x, tile_y;
+	/*
+	* to go from mixmap xy to tile xy is simple:
+	* (x,y)_tile = (mixmap_x+mixmap_y)/2 , (mixmap_y-mixmap_x)/4+(3/4)*tilesize
+	* This is easily inverted to
+	* (x,y)mixmap = x_tile-2*y_tile+(3/2)*tilesize, x_tile+2*y_tile-(3/2)*tilesize
+	* tricky are slopes. There we have to add an extra distortion
+	* /4\
+	* 1+3
+	* \2/
+	* Luckily this distortion is only for the y direction.
+	* for corner 1: max(0,(tilesize-(x+y))*HEIGHT_STEP)/tilesize )
+	* for corner 2: max(0,((y-x)*HEIGHT_STEP)/tilesize )
+	* for corner 3: max(0,((x+y)-tilesize)*HEIGHT_STEP)/tilesize )
+	* for corner 4: max(0,((x-y)*HEIGHT_STEP)/tilesize )
+	* the maximum operators make the inversion of the above equation nearly impossible.
+	*/
 
-		/*
-		* to go from mixmap xy to tile xy is simple:
-		* (x,y)_tile = (mixmap_x+mixmap_y)/2 , (mixmap_y-mixmap_x)/4+(3/4)*tilesize
-		* This is easily inverted to
-		* (x,y)mixmap = x_tile-2*y_tile+(3/2)*tilesize, x_tile+2*y_tile-(3/2)*tilesize
-		* tricky are slopes. There we have to add an extra distortion
-		* /4\
-		* 1+3
-		* \2/
-		* Luckily this distortion is only for the y direction.
-		* for corner 1: max(0,(tilesize-(x+y))*HEIGHT_STEP)/tilesize )
-		* for corner 2: max(0,((y-x)*HEIGHT_STEP)/tilesize )
-		* for corner 3: max(0,((x+y)-tilesize)*HEIGHT_STEP)/tilesize )
-		* for corner 4: max(0,((x-y)*HEIGHT_STEP)/tilesize )
-		* the maximum operators make the inversion of the above equation nearly impossible.
-		*/
+	const sint16 dest_sz = image_lightmap->flags & image_t::IMG_IS_16BIT ? 1 : 2;
+	const sint16 alpha_sz = image_alphamap->flags & image_t::IMG_IS_16BIT ? 1 : 2;
 
-		// we will need them very often ...
-		const sint16 corner_sw_y = (3 * x_y) / 4 - corner_sw(slope) * tile_raster_scale_y( TILE_HEIGHT_STEP, x_y );
-		const sint16 corner_se_y = x_y - corner_se(slope) * tile_raster_scale_y( TILE_HEIGHT_STEP, x_y );
-		const sint16 corner_ne_y = (3 * x_y) / 4 - corner_ne(slope) * tile_raster_scale_y( TILE_HEIGHT_STEP, x_y );
-		const sint16 corner_nw_y = (x_y / 2) - corner_nw(slope) * tile_raster_scale_y( TILE_HEIGHT_STEP, x_y );
-		const sint16 middle_y = (corner_se_y + corner_nw_y) / 2;
-		// now mix the images
-		STORED_PIXVAL* dest = (STORED_PIXVAL*)image_dest->data[0];
-		for(  int j = 0;  j < image_dest->get_pic()->h;  j++  ) {
-			tile_y = image_dest->get_pic()->y + j;
-			tile_x = *dest++;
-			do {
-				sint16 runlen = *dest++;
-				for(  int i = 0;  i < runlen;  i++  ) {
-					// now we must calculate the target pixel
-					// after the upper explanation, you will understand this is longish:
-					sint16 tile_y_corrected;
+	// we will need them very often ...
+	const sint16 corner_sw_y = (3 * x_y) / 4 - corner_sw(slope) * tile_raster_scale_y( TILE_HEIGHT_STEP, x_y );
+	const sint16 corner_se_y = x_y - corner_se(slope) * tile_raster_scale_y( TILE_HEIGHT_STEP, x_y );
+	const sint16 corner_ne_y = (3 * x_y) / 4 - corner_ne(slope) * tile_raster_scale_y( TILE_HEIGHT_STEP, x_y );
+	const sint16 corner_nw_y = (x_y / 2) - corner_nw(slope) * tile_raster_scale_y( TILE_HEIGHT_STEP, x_y );
+	const sint16 middle_y = (corner_se_y + corner_nw_y) / 2;
+	// now mix the images
+	STORED_PIXVAL* dest = (STORED_PIXVAL*)image_dest->data[0];
+	for(  int j = 0;  j < image_dest->get_pic()->h;  j++  ) {
+		tile_y = image_dest->get_pic()->y + j;
+		tile_x = *dest++;
+		do {
+			sint16 runlen = *dest++;
+			for(  int i = 0;  i < runlen;  i++  ) {
+				// now we must calculate the target pixel
+				// after the upper explanation, you will understand this is longish:
+				sint16 tile_y_corrected;
 
-					// first; check, if we are front or back half
-					// back half means, we are above a line from the left_y (corner_sw), middle_y, right_y (corner_se)
-					const sint16 back_y = (x_y < 2) ? 0 : ( (tile_x < x_y / 2) ? corner_sw_y + ((middle_y - corner_sw_y) * tile_x) / (x_y / 2) : middle_y + ((corner_ne_y - middle_y) * (tile_x - (x_y / 2))) / (x_y / 2) );
-					// in the middle? then it is just the diagonal in the mixmap
-					if(  back_y == tile_y  ) {
-						tile_y_corrected = 0;
+				// first; check, if we are front or back half
+				// back half means, we are above a line from the left_y (corner_sw), middle_y, right_y (corner_se)
+				const sint16 back_y = (x_y < 2) ? 0 : ( (tile_x < x_y / 2) ? corner_sw_y + ((middle_y - corner_sw_y) * tile_x) / (x_y / 2) : middle_y + ((corner_ne_y - middle_y) * (tile_x - (x_y / 2))) / (x_y / 2) );
+				// in the middle? then it is just the diagonal in the mixmap
+				if(  back_y == tile_y  ) {
+					tile_y_corrected = 0;
+				}
+				else if(  back_y > tile_y  ) {
+					// left quadrant calulation: mirror of right quadrat
+					sint16 x = tile_x;
+					if(  x >= x_y / 2  ) {
+						x = x_y - tile_x;
 					}
-					else if(  back_y > tile_y  ) {
-						// left quadrant calulation: mirror of right quadrat
-						sint16 x = tile_x;
-						if(  x >= x_y / 2  ) {
-							x = x_y - tile_x;
-						}
-						// we are in the back tile => calculate border y
-						sint16 backborder_y;
-						if(  tile_x > x_y / 2  ) {
-							backborder_y = corner_nw_y + ((corner_ne_y - corner_nw_y) * (x_y / 2 - x)) / (x_y / 2);
-						}
-						else {
-							backborder_y = corner_sw_y + ((corner_nw_y - corner_sw_y) * x) / (x_y / 2);
-						}
-						// ok, now we have to calculate the y coordinate ...
-						if(  backborder_y < tile_y  ) {
-							tile_y_corrected = -((back_y - tile_y) * x) / (back_y - backborder_y);
-						}
-						else {
-							tile_y_corrected = -x;
-						}
+					// we are in the back tile => calculate border y
+					sint16 backborder_y;
+					if(  tile_x > x_y / 2  ) {
+						backborder_y = corner_nw_y + ((corner_ne_y - corner_nw_y) * (x_y / 2 - x)) / (x_y / 2);
 					}
 					else {
-						// left quadrant calulation: mirror of right quadrat
-						sint16 x = tile_x;
-						// put condition this way, testing (x >= x_y) breaks if x_y == 1.
-						if(  2*x >= x_y ) {
-							x = x_y - tile_x;
-						}
-						// we are in the front tile => calculate border y
-						sint16 frontborder_y = 0;
-						if(  tile_x > x_y / 2  ) {
-							frontborder_y = corner_se_y + ((corner_ne_y - corner_se_y) * (x_y / 2 - x)) / (x_y / 2);
-						}
-						else if(  x_y >=2  ) {
-							frontborder_y = corner_sw_y + ((corner_se_y - corner_sw_y) * x) / (x_y / 2);
-						}
-						// ok, now we have to calculate the y coordinate ...
-						if(  frontborder_y > tile_y  ) {
-							tile_y_corrected = -((back_y - tile_y) * x) / (frontborder_y - back_y);
-						}
-						else {
-							tile_y_corrected = x;
-						}
+						backborder_y = corner_sw_y + ((corner_nw_y - corner_sw_y) * x) / (x_y / 2);
 					}
-
-					// now we have calulated the y_t of square tile that is rotated by 45 degree
-					// so we just have to do a 45 deg backtransform ...
-					// (and do not forget: tile_y_corrected middle = 0!
-					sint32 x_t = tile_x - tile_y_corrected;
-					sint32 y_t = tile_y_corrected + tile_x;
-					// due to some inexactness of integer arithmethics, we have to take care of overflow and underflow
-					x_t = clamp(x_t, 0, x_y-1);
-					y_t = clamp(y_t, 0, x_y-1);
-					sint32 alphamap_offset = ((y_t * mix_x_y) / x_y) * (mix_x_y + 3) + 2 + (x_t * mix_x_y) / x_y;
-
-					// see only the mixmap for mixing
-					//
-					// a special or transparent colour has no meaning in a mask, so use its RGB
-					// (a set 0x8000 bit confuses rezoom_img() and crashes later)
-					STORED_PIXVAL px = alphamap[alphamap_offset];
-					if (px & 0x8000) {
-						image_t::RGBA rgba = image_alphamap->get_rgba(px);
-						px = ((rgba.r & 0xF8) << 7) | ((rgba.g & 0xF8) << 2) | (rgba.b >> 3);
+					// ok, now we have to calculate the y coordinate ...
+					if(  backborder_y < tile_y  ) {
+						tile_y_corrected = -((back_y - tile_y) * x) / (back_y - backborder_y);
 					}
-					*dest++ = px;
-					tile_x++;
+					else {
+						tile_y_corrected = -x;
+					}
 				}
-				tile_x += *dest;
-			} while(  *dest++ != 0  );
-		}
-		image_dest->register_image();
-		return image_dest;
+				else {
+					// left quadrant calulation: mirror of right quadrat
+					sint16 x = tile_x;
+					// put condition this way, testing (x >= x_y) breaks if x_y == 1.
+					if(  2*x >= x_y ) {
+						x = x_y - tile_x;
+					}
+					// we are in the front tile => calculate border y
+					sint16 frontborder_y = 0;
+					if(  tile_x > x_y / 2  ) {
+						frontborder_y = corner_se_y + ((corner_ne_y - corner_se_y) * (x_y / 2 - x)) / (x_y / 2);
+					}
+					else if(  x_y >=2  ) {
+						frontborder_y = corner_sw_y + ((corner_se_y - corner_sw_y) * x) / (x_y / 2);
+					}
+					// ok, now we have to calculate the y coordinate ...
+					if(  frontborder_y > tile_y  ) {
+						tile_y_corrected = -((back_y - tile_y) * x) / (frontborder_y - back_y);
+					}
+					else {
+						tile_y_corrected = x;
+					}
+				}
+
+				// now we have calulated the y_t of square tile that is rotated by 45 degree
+				// so we just have to do a 45 deg backtransform ...
+				// (and do not forget: tile_y_corrected middle = 0!
+				sint32 x_t = tile_x - tile_y_corrected;
+				sint32 y_t = tile_y_corrected + tile_x;
+				// due to some inexactness of integer arithmethics, we have to take care of overflow and underflow
+				x_t = clamp(x_t, 0, x_y-1);
+				y_t = clamp(y_t, 0, x_y-1);
+				sint32 alphamap_offset = ((y_t * mix_x_y) / x_y) * (mix_x_y*alpha_sz + 3) + 2 + (x_t * mix_x_y) / x_y;
+
+				// see only the mixmap for mixing
+				//
+				// a special or transparent colour has no meaning in a mask, so use its RGB
+				// (a set 0x8000 bit confuses rezoom_img() and crashes later)
+				image_t::ARGB rgba = image_alphamap->get_argb(alphamap+alphamap_offset);
+				rgba.a = 0;
+				image_dest->write_argb(dest,rgba);
+				tile_x++;
+			}
+			tile_x += *dest;
+		} while(  *dest++ != 0  );
 	}
-	else {
-		dbg->fatal("no 32 bit images", "");
-		return NULL;
-	}
+	image_dest->register_image();
+	return image_dest;
 }
 
 
@@ -256,75 +242,70 @@ static image_t* create_texture_from_tile(const image_t* image, const image_t* re
 	}
 #if COLOUR_DEPTH != 0
 
-	if (image->flags & image_t::IMG_IS_16BIT) {
+	// assumes ref is texture image with no clear runs, full rows.
+	image_t *image_dest = image_t::copy_image(*ref);
+	STORED_PIXVAL *const sp2 = (STORED_PIXVAL*)image_dest->data[0];
 
-		assert(ref->flags & image_t::IMG_IS_16BIT);
+	assert(ref->w == ref->y + ref->h  &&  ref->x == 0);
 
-		// assumes ref is texture image with no clear runs, full rows.
-		image_t *image_dest = image_t::copy_image(*ref);
-		STORED_PIXVAL *const sp2 = (STORED_PIXVAL*)image_dest->data[0];
+	const int ref_sz = ref->flags & image_t::IMG_IS_16BIT ? 1 : 2;
+	const sint32 ref_w = ref->w;
+	const sint32 height= image->get_pic()->h;
 
-		assert(ref->w == ref->y + ref->h  &&  ref->x == 0);
+	// decode image and put it into dest
+	const STORED_PIXVAL* sp = (const STORED_PIXVAL * )image->data[0];
 
-		const sint32 ref_w = ref->w;
-		const sint32 height= image->get_pic()->h;
+	for(int y = 0;  y < height;  y++  ) {
 
-		// decode image and put it into dest
-		const STORED_PIXVAL* sp = (const STORED_PIXVAL * )image->data[0];
+		int x = image->x;
+		uint16 runlen = *sp++;
 
-		for(int y = 0;  y < height;  y++  ) {
+		do {
+			// we start with a clear run
+			x += runlen;
 
-			int x = image->x;
-			uint16 runlen = *sp++;
+			// now get colored pixels
+			runlen = (*sp++);
 
-			do {
-				// we start with a clear run
-				x += runlen;
+			for(uint16 i=0; i<runlen; i++) {
+				image_t::ARGB p = ref->get_argb(sp);
+				p.a = 0;
+				sp += ref_sz;
 
-				// now get colored pixels
-				runlen = (*sp++);
-
-				for(uint16 i=0; i<runlen; i++) {
-					STORED_PIXVAL p = *sp++;
-
-					// macro to copy pixels into rle-encoded image, with range check
-	#				define copypixel(xx, yy) \
-					if (ref->y <= (yy)  &&  (yy) < ref->h  &&  0 <= (xx)  &&  (xx) < ref_w) { \
-						size_t const index = (ref_w + 3) * (yy - ref->y) + xx + 2; \
-						assert(index < image_dest->len[0]); \
-						sp2[index] = p; \
-					}
-					/* Put multiple copies into dest image
-					 *
-					 * image is assumed to be tile shaped,
-					 * and is copied four times to cover tiles of neighboring tiles.
-					 *
-					 * copy +   copy
-					 * | /     \  |
-					 * +  image   +
-					 * | \     /  |
-					 * copy +   copy
-					 *
-					 * ref image is assumed to be rectangular,
-					 * it is used to fill holes due to missing pixels in image.
-					 */
-					copypixel(x, y + image->y);
-					copypixel(x + ref_w/2, y + image->y + ref_w/4);
-					copypixel(x - ref_w/2, y + image->y + ref_w/4);
-					copypixel(x + ref_w/2, y + image->y - ref_w/4);
-					copypixel(x - ref_w/2, y + image->y - ref_w/4);
-
-					x++;
+				// macro to copy pixels into rle-encoded image, with range check
+#				define copypixel(xx, yy) \
+				if (ref->y <= (yy)  &&  (yy) < ref->h  &&  0 <= (xx)  &&  (xx) < ref_w) { \
+					size_t const index = (ref_w*ref_sz + 3) * (yy - ref->y) + xx + 2; \
+					assert(index < image_dest->len[0]); \
+					PIXVAL16 *dummy=sp2+index; \
+					image_dest->write_argb(dummy, p); \
 				}
-			} while(  (runlen = *sp++)  );
-		}
-		// image_dest not registered
-		return image_dest;
+				/* Put multiple copies into dest image
+					*
+					* image is assumed to be tile shaped,
+					* and is copied four times to cover tiles of neighboring tiles.
+					*
+					* copy +   copy
+					* | /     \  |
+					* +  image   +
+					* | \     /  |
+					* copy +   copy
+					*
+					* ref image is assumed to be rectangular,
+					* it is used to fill holes due to missing pixels in image.
+					*/
+				copypixel(x, y + image->y);
+				copypixel(x + ref_w/2, y + image->y + ref_w/4);
+				copypixel(x - ref_w/2, y + image->y + ref_w/4);
+				copypixel(x + ref_w/2, y + image->y - ref_w/4);
+				copypixel(x - ref_w/2, y + image->y - ref_w/4);
+
+				x++;
+			}
+		} while(  (runlen = *sp++)  );
 	}
-	else {
-		dbg->fatal("no 32 bit images", "");
-		return NULL;
-	}
+	// image_dest not registered
+	return image_dest;
 #else
 	(void)ref;
 #endif

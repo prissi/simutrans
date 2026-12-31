@@ -57,8 +57,8 @@ obj_desc_t *image_reader_t::read_node(FILE *fp, obj_node_info_t &node)
 #else
 		p++; // skip version information
 		desc->len[0] = decode_uint32(p); // len
-		STORED_PIXVAL *dest = new STORED_PIXVAL[desc->len[0]*2];
-		desc->data[0] = (uint8*)dest;
+		PIXVAL16 *dest = new PIXVAL16[desc->len[0]*2];
+		desc->data[0] = dest;
 		p += 2; // dummys
 		desc->flags = image_t::IMG_IS_16BIT;
 		if (decode_uint8(p)) {
@@ -90,8 +90,8 @@ obj_desc_t *image_reader_t::read_node(FILE *fp, obj_node_info_t &node)
 		goto adjust_image;
 #else
 		p++; // skip version information
-		desc->len[0] = decode_uint16(p)*2; // len
-		desc->data[0] = new uint8[desc->len[0]];
+		desc->len[0] = decode_uint16(p); // len
+		desc->data[0] = new PIXVAL16[desc->len[0]];
 		desc->flags = image_t::IMG_IS_16BIT;
 		if (decode_uint8(p)) {
 			desc->flags |= image_t::IMG_ZOOMABLE;
@@ -109,13 +109,13 @@ obj_desc_t *image_reader_t::read_node(FILE *fp, obj_node_info_t &node)
 		img_len = (node.size-10)/2; // len
 		goto adjust_image;
 #else
-		desc->len[0] = (node.size - 10); // len
-		desc->data[0] = new uint8[desc->len[0]];
+		desc->len[0] = (node.size - 10)/2; // len
+		desc->data[0] = new PIXVAL16[desc->len[0]];
 		desc->flags = image_t::IMG_IS_16BIT;
 		if (decode_uint8(p)) {
 			desc->flags |= image_t::IMG_ZOOMABLE;
 		}
-		p.read_uint16_block((STORED_PIXVAL*)desc->data[0], desc->len[0]/2);
+		p.read_uint16_block((STORED_PIXVAL*)desc->data[0], desc->len[0]);
 #endif
 	}
 	else if (version == 4) {
@@ -123,13 +123,14 @@ obj_desc_t *image_reader_t::read_node(FILE *fp, obj_node_info_t &node)
 		desc->x = decode_sint16(p);
 		desc->y = decode_sint16(p);
 		desc->w = decode_sint16(p);
+		p++; // skip version information
 		desc->h = decode_sint16(p);
 		desc->flags = decode_uint8(p);
-		for( int i=0;  i<4;  ++i  ) {
+		for( int i=0;  i<MAX_PIX;  ++i  ) {
 			desc->len[i] = decode_uint32(p);
 			if (desc->len[i] > 0) {
-				desc->data[i] = new uint8[desc->len[i]];
-				p.read_uint8_block(desc->data[i], desc->len[i]);
+				desc->data[i] = new PIXVAL16[desc->len[i]];
+				p.read_uint16_block(desc->data[i], desc->len[i]);
 			}
 		}
 	}
@@ -149,6 +150,7 @@ adjust_image:
 	}
 #else
 	if (!image_has_valid_data(desc)) {
+		dbg->fatal("image_reader_t::read_node()", "Broken image data", version);
 		delete desc;
 		return NULL;
 	}
@@ -198,7 +200,7 @@ adjust_image:
 		bool do_register_image = true;
 		uint32 adler = adler32(0L, NULL, 0 );
 		// remember len is sizeof(uint16)!
-		uint32 len = desc->len[0];
+		uint32 len = desc->len[0]*2;
 		adler = adler32(adler, (const Bytef *)(desc->data[0]), len);
 		static inthashtable_tpl<uint32, image_t *> images_adlers;
 		image_t *same = images_adlers.get(adler);
@@ -213,7 +215,13 @@ adjust_image:
 				a.h        != b.h        ||
 				a.flags    != b.flags    ||
 				a.len[0]   != b.len[0]   ||
-				memcmp(a.data[0], b.data[0], sizeof(*a.data[0]) * a.len[0]) != 0;
+				memcmp(a.data[0], b.data[0], sizeof(PIXVAL16) * a.len[0]) != 0;
+			if (a.len[1]) {
+				do_register_image = do_register_image || memcmp(a.data[1], b.data[1], sizeof(PIXVAL16) * a.len[1]) != 0;
+			}
+			if (a.len[2]) {
+				do_register_image = do_register_image || memcmp(a.data[2], b.data[2], sizeof(PIXVAL16) * a.len[2]) != 0;
+			}
 		}
 		// unique image here
 		if(  do_register_image  ) {
@@ -242,8 +250,8 @@ bool image_reader_t::image_has_valid_data(image_t *image_in) const
 #if COLOUR_DEPTH != 0
 	// for now only check 16 bit images
 	if(image_in->flags&image_t::IMG_IS_16BIT) {
-		STORED_PIXVAL *src = (STORED_PIXVAL * )image_in->data[0];
-		STORED_PIXVAL *end = (STORED_PIXVAL * )(image_in->data[0] + image_in->len[0]);
+		PIXVAL16 *src = (PIXVAL16 *)image_in->data[0];
+		PIXVAL16 *end = (PIXVAL16 *)(image_in->data[0] + image_in->len[0]);
 
 		for( int y = 0;  y < image_in->h;  ++y  ) {
 			// decode line
@@ -260,7 +268,7 @@ bool image_reader_t::image_has_valid_data(image_t *image_in) const
 						if (src >= end) {
 							return false;
 						}
-						if (*src < 0x8020 && *src >= 0x8020 + (15 + 1024) * 31) {
+						if (*src < 0x8020 && *src >= 0x8020 + (31 + 1024) * 31) {
 							return false;
 						}
 						src++;
@@ -271,7 +279,7 @@ bool image_reader_t::image_has_valid_data(image_t *image_in) const
 						if (src >= end) {
 							return false;
 						}
-						if (*src < 0x8020 && *src >= 0x8020 + (15 + 1024) * 31) {
+						if (*src < 0x8020 && *src >= 0x8020 + (31 + 1024) * 31) {
 							return false;
 						}
 						src++;
@@ -281,9 +289,56 @@ bool image_reader_t::image_has_valid_data(image_t *image_in) const
 				runlen = *src++;
 			} while(  runlen!=0  ); // end of row: runlen == 0
 		}
-
 		return src == end;
 	}
+	else {
+		// 32 bit
+		PIXVAL16* src = (PIXVAL16*)image_in->data[0];
+		PIXVAL16* end = (PIXVAL16*)(image_in->data[0] + image_in->len[0]);
+
+		for (int y = 0; y < image_in->h; ++y) {
+			// decode line
+			uint16 runlen = *src++;
+			do {
+				if (src >= end) {
+					return false;
+				}
+
+				uint16 is_transparent = *src & TRANSPARENT_RUN;
+				runlen = *src++ & ~TRANSPARENT_RUN;
+				if (is_transparent) {
+					while (runlen--) {
+						if (src >= end) {
+							return false;
+						}
+						// just text transparent byte
+						uint8 pix = *((uint8*)src + 3);
+						if (!pix) {
+							return false;
+						}
+						src += 2;
+					}
+				}
+				else {
+					while (runlen--) {
+						if (src >= end) {
+							return false;
+						}
+						// just text transparent byte
+						uint8 pix = *((uint8 *)src +3);
+						if (pix) {
+							return false;
+						}
+						src += 2;
+					}
+				}
+
+				runlen = *src++;
+			} while (runlen != 0); // end of row: runlen == 0
+		}
+		return src == end;
+	}
+
 #else
 	return true;
 #endif

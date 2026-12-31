@@ -1286,7 +1286,7 @@ image_id imagemanager_t::register_image(const image_t* image_in)
 		}
 	}
 	else {
-		if(image_in->len[3]  || image_in->len[4]) {
+		if(image_in->len[MAX_PIX-1]) {
 			image.recode_flags |= FLAG_HAS_PLAYER_COLOR;
 		}
 	}
