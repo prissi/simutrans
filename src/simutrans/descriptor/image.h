@@ -234,14 +234,14 @@ public:
 		return argb;
 	}
 
-	inline void write_argb(PIXVAL16*& dest, ARGB argb) {
+	inline void write_argb(PIXVAL16*& dest, const ARGB argb) {
 		if ((flags & image_t::IMG_IS_16BIT) == 0) {
 			uint8* px = (uint8*)dest;
-			argb.b = *px++;
-			argb.g = *px++;
-			argb.r = *px++;
-			argb.a = *px++;
-			dest = (PIXVAL16*)dest;
+			*px++ = argb.b;
+			*px++ = argb.g;
+			*px++ = argb.r;
+			*px++ = argb.a;
+			dest = (PIXVAL16*)px;
 		}
 		else {
 			// always an ordinary RGB555 colour: a mixed colour that happens to equal
@@ -294,6 +294,8 @@ public:
 	void register_image() { this->imageid = gfx->register_image(this); }
 
 private:
+	bool image_has_valid_data() const;
+
 	friend class image_reader_t;
 };
 

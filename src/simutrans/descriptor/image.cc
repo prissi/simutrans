@@ -12,6 +12,9 @@
 #include <string.h>
 #include <stdlib.h>
 
+#define TRANSPARENT_RUN (0x8000u)
+
+
 freelist_tpl<image_t> image_t::ifl;
 
 /**
@@ -194,6 +197,7 @@ image_t *image_t::copy_rotate(const sint16 angle) const
 		default: // no rotation, just converts to array
 			;
 		}
+		assert(target_image->image_has_valid_data());
 	}
 	return target_image;
 }
@@ -204,8 +208,7 @@ image_t *image_t::copy_flipvertical() const
 #if COLOUR_DEPTH == 0
 	return create_single_pixel();
 #endif
-	assert((w == h && x == 0 && y == 0));
-
+	assert(x == 0 && y == 0);
 	image_t* target_image = copy_image(*this);
 
 	// the format is
@@ -216,12 +219,13 @@ image_t *image_t::copy_flipvertical() const
 	// first data will have an offset of two PIXVAL
 	// now you should understand below arithmetics ...
 
-	sint16        const x_y        = w * (flags & IMG_IS_16BIT ? 1 : 2);
+	sint16        const x_y        = w * (flags & IMG_IS_16BIT ? 1 : 2) + 3;
 	STORED_PIXVAL const* const src = (const STORED_PIXVAL*)(data[0]);
 	STORED_PIXVAL* const    target = (STORED_PIXVAL*)(target_image->data[0]);
 
 	for (int j = 0; j < h; j++) {
-		memcpy(target + j * (x_y + 3), src + (h - j - 1) * (x_y + 3), (x_y + 3)*sizeof(PIXVAL16));
+		memcpy(target + j * x_y, src + (h - j - 1) * x_y, x_y*sizeof(PIXVAL16));
+		assert(target[(j + 1) * x_y - 1] == 0);
 	}
 	return target_image;
 }
@@ -233,7 +237,7 @@ image_t *image_t::copy_fliphorizontal() const
 	return create_single_pixel();
 #endif
 	// assumes square uncompressed image
-	assert((w == h && x == 0 && y == 0));
+	assert(x == 0 && y == 0);
 
 	image_t* target_image  = copy_image(*this);
 	// the format is
@@ -253,6 +257,7 @@ image_t *image_t::copy_fliphorizontal() const
 			for (int j = 0; j < w; j++) {
 				target[i * x_y + j + 2] = src[i * x_y + (w - j - 1) + 2];
 			}
+			assert(target[(i + 1) * x_y - 1] == 0);
 		}
 	}
 	else {
@@ -263,6 +268,107 @@ image_t *image_t::copy_fliphorizontal() const
 				target[i * x_y + j * 2 + 3] = src[i * x_y + (w - j - 1) * 2 + 3];
 			}
 		}
+		assert(target_image->image_has_valid_data());
 	}
 	return target_image;
+}
+
+
+bool image_t::image_has_valid_data() const
+{
+#if COLOUR_DEPTH != 0
+	// for now only check 16 bit images
+	if (flags & image_t::IMG_IS_16BIT) {
+		PIXVAL16* src = data[0];
+		PIXVAL16* end = data[0] + len[0];
+
+		for (int ty = 0; ty < h; ++ty) {
+			// decode line
+			uint16 runlen = *src++;
+			do {
+				if (src >= end) {
+					return false;
+				}
+
+				uint16 is_transparent = *src & TRANSPARENT_RUN;
+				runlen = *src++ & ~TRANSPARENT_RUN;
+				if (is_transparent) {
+					while (runlen--) {
+						if (src >= end) {
+							return false;
+						}
+						if (*src < 0x8020 && *src >= 0x8020 + (31 + 1024) * 31) {
+							return false;
+						}
+						src++;
+					}
+				}
+				else {
+					while (runlen--) {
+						if (src >= end) {
+							return false;
+						}
+						if (*src < 0x8020 && *src >= 0x8020 + (31 + 1024) * 31) {
+							return false;
+						}
+						src++;
+					}
+				}
+
+				runlen = *src++;
+			} while (runlen != 0); // end of row: runlen == 0
+		}
+		return src == end;
+	}
+	else {
+		// 32 bit
+		PIXVAL16* src = data[0];
+		PIXVAL16* end = data[0] + len[0];
+
+		for (int ty = 0; ty < h; ++ty) {
+			// decode line
+			uint16 runlen = *src++;
+			do {
+				if (src >= end) {
+					return false;
+				}
+
+				uint16 is_transparent = *src & TRANSPARENT_RUN;
+				runlen = *src++ & ~TRANSPARENT_RUN;
+				if (is_transparent) {
+					while (runlen--) {
+						if (src >= end) {
+							return false;
+						}
+						// just test transparent byte
+						uint8 pix = *((uint8*)src + 3);
+						if (!pix) {
+							return false;
+						}
+						src += 2;
+					}
+				}
+				else {
+					while (runlen--) {
+						if (src >= end) {
+							return false;
+						}
+						// just test transparent byte
+						uint8 pix = *((uint8*)src + 3);
+						if (pix) {
+							return false;
+						}
+						src += 2;
+					}
+				}
+
+				runlen = *src++;
+			} while (runlen != 0); // end of row: runlen == 0
+		}
+		return src == end;
+	}
+
+#else
+	return true;
+#endif
 }

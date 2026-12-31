@@ -471,7 +471,7 @@ static void recode_img(const image_id n, const sint8 player_nr, bool daynight)
 				dest = MALLOCN(PIXVAL16, len * 2);
 			}
 			// contains now the player color ...
-			if (daynight || night_shift == 0  ||  1) {
+			if (!daynight || night_shift == 0) {
 				// just copy day image
 				memcpy(dest, src, len * sizeof(PIXVAL16));
 			}

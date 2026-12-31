@@ -60,8 +60,7 @@ static image_t* create_textured_tile(const image_t* image_lightmap, const image_
 			assert(runlen >= 0  &&  x + runlen <= x_y);
 			for(int i=0; i<runlen; i++) {
 				if (!binary) {
-					assert(offset+x>0);
-					image_t::ARGB mix_rgba = image_texture->get_argb(texture+offset+x+tpw);
+					image_t::ARGB mix_rgba = image_texture->get_argb(texture+offset+x*tpw);
 					image_t::ARGB rgba = image_dest->get_argb(dest);
 
 					uint16 rc = (rgba.r * (uint16)mix_rgba.r) / 128u;
@@ -70,7 +69,7 @@ static image_t* create_textured_tile(const image_t* image_lightmap, const image_
 					rgba.g = (gc > 255) ? 255 : gc;
 					uint16 bc = (rgba.b * (uint16)mix_rgba.b) / 128u;
 					rgba.b = (bc > 255) ? 255 : bc;
-					rgba.a = 0;	// ignore alpha for light blending
+					rgba.a = 255;	// ignore alpha for light blending
 					image_dest->write_argb(dest, rgba);
 				}
 				else {

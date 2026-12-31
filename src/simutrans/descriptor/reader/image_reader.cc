@@ -149,7 +149,7 @@ adjust_image:
 		desc->imageid = gfx->register_image(desc);
 	}
 #else
-	if (!image_has_valid_data(desc)) {
+	if (!desc->image_has_valid_data()) {
 		dbg->fatal("image_reader_t::read_node()", "Broken image data", version);
 		delete desc;
 		return NULL;
@@ -243,103 +243,3 @@ adjust_image:
 }
 
 
-#define TRANSPARENT_RUN (0x8000u)
-
-bool image_reader_t::image_has_valid_data(image_t *image_in) const
-{
-#if COLOUR_DEPTH != 0
-	// for now only check 16 bit images
-	if(image_in->flags&image_t::IMG_IS_16BIT) {
-		PIXVAL16 *src = (PIXVAL16 *)image_in->data[0];
-		PIXVAL16 *end = (PIXVAL16 *)(image_in->data[0] + image_in->len[0]);
-
-		for( int y = 0;  y < image_in->h;  ++y  ) {
-			// decode line
-			uint16 runlen = *src++;
-			do {
-				if (src >= end) {
-					return false;
-				}
-
-				uint16 is_transparent = *src & TRANSPARENT_RUN;
-				runlen = *src++ & ~TRANSPARENT_RUN;
-				if (is_transparent) {
-					while (runlen--) {
-						if (src >= end) {
-							return false;
-						}
-						if (*src < 0x8020 && *src >= 0x8020 + (31 + 1024) * 31) {
-							return false;
-						}
-						src++;
-					}
-				}
-				else {
-					while (runlen--) {
-						if (src >= end) {
-							return false;
-						}
-						if (*src < 0x8020 && *src >= 0x8020 + (31 + 1024) * 31) {
-							return false;
-						}
-						src++;
-					}
-				}
-
-				runlen = *src++;
-			} while(  runlen!=0  ); // end of row: runlen == 0
-		}
-		return src == end;
-	}
-	else {
-		// 32 bit
-		PIXVAL16* src = (PIXVAL16*)image_in->data[0];
-		PIXVAL16* end = (PIXVAL16*)(image_in->data[0] + image_in->len[0]);
-
-		for (int y = 0; y < image_in->h; ++y) {
-			// decode line
-			uint16 runlen = *src++;
-			do {
-				if (src >= end) {
-					return false;
-				}
-
-				uint16 is_transparent = *src & TRANSPARENT_RUN;
-				runlen = *src++ & ~TRANSPARENT_RUN;
-				if (is_transparent) {
-					while (runlen--) {
-						if (src >= end) {
-							return false;
-						}
-						// just text transparent byte
-						uint8 pix = *((uint8*)src + 3);
-						if (!pix) {
-							return false;
-						}
-						src += 2;
-					}
-				}
-				else {
-					while (runlen--) {
-						if (src >= end) {
-							return false;
-						}
-						// just text transparent byte
-						uint8 pix = *((uint8 *)src +3);
-						if (pix) {
-							return false;
-						}
-						src += 2;
-					}
-				}
-
-				runlen = *src++;
-			} while (runlen != 0); // end of row: runlen == 0
-		}
-		return src == end;
-	}
-
-#else
-	return true;
-#endif
-}
