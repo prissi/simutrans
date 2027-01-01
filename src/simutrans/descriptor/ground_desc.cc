@@ -46,7 +46,6 @@ static image_t* create_textured_tile(const image_t* image_lightmap, const image_
 #if COLOUR_DEPTH != 0
 	STORED_PIXVAL* dest = image_dest->data[0];
 	STORED_PIXVAL const* const texture = image_texture->data[0];
-	const sint16 dpw = image_dest->flags & image_t::IMG_IS_16BIT ? 1 : 2;
 	const sint16 tpw = image_texture->flags & image_t::IMG_IS_16BIT ? 1 : 2;
 	const sint16 x_y = image_texture->get_pic()->w;
 	// now mix the images
@@ -69,7 +68,7 @@ static image_t* create_textured_tile(const image_t* image_lightmap, const image_
 					rgba.g = (gc > 255) ? 255 : gc;
 					uint16 bc = (rgba.b * (uint16)mix_rgba.b) / 128u;
 					rgba.b = (bc > 255) ? 255 : bc;
-					rgba.a = 255;	// ignore alpha for light blending
+					rgba.a = 0;	// ignore alpha for light blending
 					image_dest->write_argb(dest, rgba);
 				}
 				else {
@@ -212,7 +211,7 @@ static image_t* create_alpha_tile(const image_t* image_lightmap, slope_t::type s
 				// due to some inexactness of integer arithmethics, we have to take care of overflow and underflow
 				x_t = clamp(x_t, 0, x_y-1);
 				y_t = clamp(y_t, 0, x_y-1);
-				sint32 alphamap_offset = ((y_t * mix_x_y) / x_y) * (mix_x_y*alpha_sz + 3) + 2 + (x_t * mix_x_y) / x_y;
+				sint32 alphamap_offset = ((y_t * mix_x_y) / x_y) * (mix_x_y*alpha_sz + 3) + 2 + ((x_t * mix_x_y) / x_y)*alpha_sz;
 
 				// see only the mixmap for mixing
 				//
@@ -231,32 +230,47 @@ static image_t* create_alpha_tile(const image_t* image_lightmap, slope_t::type s
 }
 
 
+static inline void copypixel_dest(image_t* dest, sint32 ref_sz, sint32 xx, sint32 yy, image_t::ARGB rgba)
+{
+	if (dest->y <= (yy) && (yy) < dest->h && 0 <= (xx) && (xx) < dest->w) {
+		sint32 index = (dest->w * ref_sz + 3) * (yy - dest->y);
+		assert(dest->data[0][index] == 0 && dest->data[0][index+1] == dest->w);
+		PIXVAL16* dummy = dest->data[0] + index + xx * ref_sz + 2;
+//		assert(((uint8*)dummy)[3] == 0);
+		dest->write_argb(dummy, rgba);
+	}
+}
+
+
 // copy ref texture, copy pixels from image into new texture
-static image_t* create_texture_from_tile(const image_t* image, const image_t* ref)
+static image_t* create_texture_from_tile(const image_t* src, const image_t* ref)
 {
 	// without a backend the pixels were dropped at load, only the size is left
-	if(  COLOUR_DEPTH == 0  ||  image == NULL  ||  image->get_pic()->w < 2  ) {
+	if(  COLOUR_DEPTH == 0  ||  src == NULL  ||  src->get_pic()->w < 2  ) {
 		image_t *image_dest = image_t::create_single_pixel();
 		return image_dest;
 	}
 #if COLOUR_DEPTH != 0
 
-	// assumes ref is texture image with no clear runs, full rows.
-	image_t *image_dest = image_t::copy_image(*ref);
-	STORED_PIXVAL *const sp2 = (STORED_PIXVAL*)image_dest->data[0];
+	assert(src->image_has_valid_data());
+	assert(ref->image_has_valid_data());
+
+	// assumes ref is texture src with no clear runs, full rows.
+	image_t *dest = image_t::copy_image(*ref);
 
 	assert(ref->w == ref->y + ref->h  &&  ref->x == 0);
 
-	const int ref_sz = ref->flags & image_t::IMG_IS_16BIT ? 1 : 2;
+	const sint32 image_sz = src->flags & image_t::IMG_IS_16BIT ? 1 : 2;
+	const sint32 ref_sz = ref->flags & image_t::IMG_IS_16BIT ? 1 : 2;
 	const sint32 ref_w = ref->w;
-	const sint32 height= image->get_pic()->h;
+	const sint32 height= src->get_pic()->h;
 
-	// decode image and put it into dest
-	const STORED_PIXVAL* sp = (const STORED_PIXVAL * )image->data[0];
+	// decode src and put it into dest
+	const STORED_PIXVAL* sp = src->data[0];
 
 	for(int y = 0;  y < height;  y++  ) {
 
-		int x = image->x;
+		int x = src->x;
 		uint16 runlen = *sp++;
 
 		do {
@@ -267,44 +281,37 @@ static image_t* create_texture_from_tile(const image_t* image, const image_t* re
 			runlen = (*sp++);
 
 			for(uint16 i=0; i<runlen; i++) {
-				image_t::ARGB p = ref->get_argb(sp);
+				image_t::ARGB p = src->get_argb(sp);
+				sp += image_sz;
 				p.a = 0;
-				sp += ref_sz;
 
-				// macro to copy pixels into rle-encoded image, with range check
-#				define copypixel(xx, yy) \
-				if (ref->y <= (yy)  &&  (yy) < ref->h  &&  0 <= (xx)  &&  (xx) < ref_w) { \
-					size_t const index = (ref_w*ref_sz + 3) * (yy - ref->y) + xx + 2; \
-					assert(index < image_dest->len[0]); \
-					PIXVAL16 *dummy=sp2+index; \
-					image_dest->write_argb(dummy, p); \
-				}
-				/* Put multiple copies into dest image
+				/* Put multiple copies into dest image copied from ref
 					*
-					* image is assumed to be tile shaped,
+					* src is assumed to be tile shaped,
 					* and is copied four times to cover tiles of neighboring tiles.
 					*
 					* copy +   copy
 					* | /     \  |
-					* +  image   +
+					* +  src   +
 					* | \     /  |
 					* copy +   copy
 					*
 					* ref image is assumed to be rectangular,
-					* it is used to fill holes due to missing pixels in image.
+					* it is used to fill holes due to missing pixels in src.
 					*/
-				copypixel(x, y + image->y);
-				copypixel(x + ref_w/2, y + image->y + ref_w/4);
-				copypixel(x - ref_w/2, y + image->y + ref_w/4);
-				copypixel(x + ref_w/2, y + image->y - ref_w/4);
-				copypixel(x - ref_w/2, y + image->y - ref_w/4);
+				copypixel_dest(dest, ref_sz, x, y + src->y, p);
+				copypixel_dest(dest, ref_sz, x + ref_w/2, y + src->y + ref_w/4, p);
+				copypixel_dest(dest, ref_sz, x - ref_w/2, y + src->y + ref_w/4, p);
+				copypixel_dest(dest, ref_sz, x + ref_w/2, y + src->y - ref_w/4, p);
+				copypixel_dest(dest, ref_sz, x - ref_w/2, y + src->y - ref_w/4, p);
 
 				x++;
 			}
 		} while(  (runlen = *sp++)  );
 	}
 	// image_dest not registered
-	return image_dest;
+	assert(dest->image_has_valid_data());
+	return dest;
 #else
 	(void)ref;
 #endif

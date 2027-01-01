@@ -293,9 +293,9 @@ public:
 
 	void register_image() { this->imageid = gfx->register_image(this); }
 
-private:
 	bool image_has_valid_data() const;
 
+private:
 	friend class image_reader_t;
 };
 

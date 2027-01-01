@@ -51,8 +51,10 @@ endif
 ifeq ($(BACKEND),posix)
   COLOUR_DEPTH := 0
 else
-  COLOUR_DEPTH := 16
-  SOURCES += src/simutrans/display/imagemanager16.cc
+  ifndef COLOUR_DEPTH
+    COLOUR_DEPTH := 16
+  endif
+  SOURCES += src/simutrans/display/imagemanager$(COLOUR_DEPTH).cc
 endif
 
 # since threads are needed to be linked dynamically on most systems
@@ -674,7 +676,11 @@ ifeq ($(BACKEND),gdi)
   SOURCES += src/simutrans/sound/win32_sound_xa.cc
   LDFLAGS += -lxaudio2_8
   ifneq ($(shell expr $(USE_FLUIDSYNTH_MIDI) \>= 1), 1)
-    SOURCES += src/simutrans/music/w32_midi.cc
+    ifneq ($(shell expr $(NO_MIDI) \>= 1), 1)
+      SOURCES += src/simutrans/music/w32_midi.cc
+    else
+      SOURCES += src/simutrans/music/no_midi.cc
+    endif
   endif
 endif
 

@@ -370,15 +370,15 @@ static void recode_img(const image_id n, const sint8 player_nr, bool daynight)
 	}
 #endif
 	if (im.recode_flags & FLAG_HAS_PLAYER_COLOR  &&  im.player_data == NULL) {
-		im.player_data = (PIXVAL**)MALLOCN(PIXVAL*, MAX_PLAYER_COUNT);
-		memset(im.player_data, 0, sizeof(PIXVAL*) * MAX_PLAYER_COUNT);
+		im.player_data = (PIXVAL16**)MALLOCN(PIXVAL16*, MAX_PLAYER_COUNT);
+		memset(im.player_data, 0, sizeof(PIXVAL16*) * MAX_PLAYER_COUNT);
 	}
 
-	PIXVAL* src = im.zoom_data ? im.zoom_data : (PIXVAL*)im.node->data[0];
-	PIXVAL* &dest = (im.recode_flags&FLAG_HAS_PLAYER_COLOR) ? im.player_data[player_nr] : im.recoded_data;
+	PIXVAL16* src = im.zoom_data ? im.zoom_data : im.node->data[0];
+	PIXVAL16* &dest = (im.recode_flags&FLAG_HAS_PLAYER_COLOR) ? im.player_data[player_nr] : im.recoded_data;
 	if (!dest) {
 		// rezoom frees this
-		dest = MALLOCN(PIXVAL, im.zoom_data ? im.zoom_len : im.node->len[0] / 2);
+		dest = MALLOCN(PIXVAL16, (im.zoom_data ? im.zoom_len : im.node->len[0]));
 	}
 	recode_img_src_target(im.img.h, src, dest, activate_player_color(player_nr, daynight));
 	im.player_flags &= ~(1 << player_nr);
@@ -410,11 +410,11 @@ static void recode_base_img(const image_id n, const sint8 player_nr)
 	bool use_zoomed = im.zoom_data && !(im.recode_flags & FLAG_ZOOMABLE);	// zoomed as base!
 	PIXVAL* src = use_zoomed ? im.zoom_data : (PIXVAL*)im.node->data[0];
 	sint16 h = use_zoomed ? im.img.h : im.base.h;
-	uint32 len = use_zoomed ? im.zoom_len : im.node->len[0]/2;
+	uint32 len = use_zoomed ? im.zoom_len : im.node->len[0];
 	PIXVAL*& dest = use_multiplayer ? im.base_player_data[player_nr] : im.base_recoded_data;
 	if (!dest) {
 		// fit_to_width frees this
-		dest = MALLOCN(PIXVAL, len);
+		dest = MALLOCN(PIXVAL16, len);
 	}
 	// contains now the player color for day ...
 	recode_img_src_target(h, src, dest, activate_player_color(player_nr, false));
@@ -949,7 +949,7 @@ static void rezoom_img(const image_id n, const uint8 zoom_factor)
 			if (newzoomheight > 0) {
 				const size_t zoom_len = (size_t)(((uint8*)dest) - ((uint8*)rezoom_baseimage[n % env_t::num_threads]));
 				img.zoom_len = (uint32)(zoom_len / sizeof(PIXVAL));
-				img.zoom_data = MALLOCN(PIXVAL, img.zoom_len);
+				img.zoom_data = MALLOCN(PIXVAL16, img.zoom_len);
 				assert(img.zoom_data);
 				memcpy(img.zoom_data, rezoom_baseimage[n % env_t::num_threads], zoom_len);
 			}

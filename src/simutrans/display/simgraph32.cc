@@ -1645,7 +1645,7 @@ static void display_img_blend_wc(scr_coord_val h, const scr_coord_val xp, const 
 static void simgraph32_draw_rezoomed_img_blend(const image_id n, scr_coord_val xp, scr_coord_val yp, const signed char /*player_nr*/, const FLAGGED_PIXVAL color_index, const bool /*daynight*/, const bool dirty  CLIP_NUM_DEF)
 {
 	// we use function pointer for the blend runs for the moment ...
-	const uint8 level = get_transparency_level(color_index)*63;
+	const uint8 level = 255-get_transparency_level(color_index)*63;
 	const uint32 argb = pixval_to_uint32(color_index) | (level*0x01000000ul);
 	if(img_t *image=imagemanager32_t::get_image(n,0)) {
        PIXVAL *sp = image->data;

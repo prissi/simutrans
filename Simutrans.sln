@@ -26,7 +26,6 @@ Global
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
 		{0621B295-BEB7-4767-82F1-F27995610323}.Debug|ARM64.ActiveCfg = Debug|ARM64
-		{0621B295-BEB7-4767-82F1-F27995610323}.Debug|ARM64.Build.0 = Debug|ARM64
 		{0621B295-BEB7-4767-82F1-F27995610323}.Debug|x64.ActiveCfg = Debug|x64
 		{0621B295-BEB7-4767-82F1-F27995610323}.Debug|x64.Build.0 = Debug|x64
 		{0621B295-BEB7-4767-82F1-F27995610323}.Debug|x86.ActiveCfg = Debug|Win32

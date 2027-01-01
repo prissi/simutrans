@@ -96,7 +96,7 @@ obj_desc_t *image_reader_t::read_node(FILE *fp, obj_node_info_t &node)
 		if (decode_uint8(p)) {
 			desc->flags |= image_t::IMG_ZOOMABLE;
 		}
-		p.read_uint16_block((STORED_PIXVAL *)(desc->data[0]), desc->len[0]/2);
+		p.read_uint16_block((STORED_PIXVAL *)(desc->data[0]), desc->len[0]);
 #endif
 	}
 	else if(version==3) {
