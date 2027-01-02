@@ -56,9 +56,9 @@ uint32 image_writer_t::block_getpix(int x, int y)
 		}
 		case raw_image_t::FMT_RGBA8888: {
 			const uint32 pixel =
-				(pixel_data[2] <<  0) + // B
-				(pixel_data[1] <<  8) + // G
-				(pixel_data[0] << 16) + // R
+				(pixel_data[2] <<  0) | // B
+				(pixel_data[1] <<  8) | // G
+				(pixel_data[0] << 16) | // R
 				(pixel_data[3] << 24);  // A
 
 			// invert alpha channel, we want 0 == opaque
@@ -502,7 +502,7 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 	std::string next_key;
 	for (int index = 0; index < MAX_PIX;  index++ ) {
 
-		if(  !imagekey.empty()  &&  imagekey != "-"  &&  imagekey[1]!='|') {
+		if(  !imagekey.empty()  &&  imagekey != "-"  &&  imagekey[0]!='|') {
 
 			// divide key in filename and image number
 			int row = -1, col = -1;
@@ -514,6 +514,7 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 			}
 			else {
 				next_key = imagekey.substr(j+1);
+				imagekey.substr(0, j - 1);
 			}
 
 			j = imagekey.rfind('/');
@@ -603,9 +604,14 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 			}
 
 			// subsequent images may be larger, so we do this later
+#if IMG_VERSION >= 4
 			if (check_16bit) {
 				// only one image for sure
 				if (init_dim(image_data[0], &dim, img_size)) {
+#else
+					init_dim(image_data[0], &dim, img_size);
+#endif
+
 					// we have special colors => use 16 bit
 					int len = 0;
 					pixdata[0] = encode_image16(image_data[0], &dim, &len);
@@ -613,10 +619,11 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 #if IMG_VERSION >= 4
 					image.flags |= image_t::IMG_IS_16BIT;
 					dbg->warning("Endocding as 16 bit because of special colors (overide with |)", "%s.%s", imagekey.c_str(), numkey.c_str());
-#endif
 					break;
 				}
 			}
+#endif
+			imagekey = next_key;
 		}
 
 #if IMG_VERSION == 0
@@ -672,7 +679,7 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 		node.write_uint16(outfp, image.h);
 		// no need to write len, it is now calculated automatically
 		node.write_uint8 (outfp, image.flags);
-		assert(image.flags& image_t::IMG_IS_16BIT  ||  pixlen[0]);
+		assert(pixlen[1]==0);
 		if (pixlen[0]) {
 			// only called, if there is something to store
 			node.write_bytes(outfp, pixlen[0] * sizeof(uint16), pixdata[0]);
@@ -701,7 +708,7 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 			for (int index = 0; index < MAX_PIX; index++) {
 				if (image_data[index]) {
 					int len;
-					pixdata[index] = encode_image32(image_data[0], &dim, &len);
+					pixdata[index] = encode_image32(image_data[index], &dim, &len);
 					pixlen[index] = len;
 				}
 			}
@@ -723,7 +730,7 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 	node.write_uint8(outfp, image.flags);
 	for (int index = 0; index < MAX_PIX; index++) {
 		node.write_uint32(outfp, pixlen[index]);
-		node.write_bytes(outfp, pixlen[index]*2, pixdata[index]);
+		node.write_bytes(outfp, pixlen[index]*sizeof(PIXVAL16), pixdata[index]);
 	}
 	node.check_and_write_header(outfp);
 #endif

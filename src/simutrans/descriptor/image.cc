@@ -118,7 +118,7 @@ image_t *image_t::copy_rotate(const sint16 angle) const
 #if COLOUR_DEPTH == 0
 	(void)angle;
 	return create_single_pixel();
-#endif
+#else
 	assert(angle == 0 || (w == h && x == 0 && y == 0));
 
 	image_t* target_image = copy_image(*this);
@@ -200,6 +200,7 @@ image_t *image_t::copy_rotate(const sint16 angle) const
 		assert(target_image->image_has_valid_data());
 	}
 	return target_image;
+#endif
 }
 
 
@@ -207,7 +208,7 @@ image_t *image_t::copy_flipvertical() const
 {
 #if COLOUR_DEPTH == 0
 	return create_single_pixel();
-#endif
+#else
 	assert(x == 0 && y == 0);
 	image_t* target_image = copy_image(*this);
 
@@ -228,6 +229,7 @@ image_t *image_t::copy_flipvertical() const
 		assert(target[(j + 1) * x_y - 1] == 0);
 	}
 	return target_image;
+#endif
 }
 
 
@@ -235,7 +237,7 @@ image_t *image_t::copy_fliphorizontal() const
 {
 #if COLOUR_DEPTH == 0
 	return create_single_pixel();
-#endif
+#else
 	// assumes square uncompressed image
 	assert(x == 0 && y == 0);
 
@@ -271,12 +273,15 @@ image_t *image_t::copy_fliphorizontal() const
 		assert(target_image->image_has_valid_data());
 	}
 	return target_image;
+#endif
 }
 
 
 bool image_t::image_has_valid_data() const
 {
-#if COLOUR_DEPTH != 0
+#if COLOUR_DEPTH == 0
+	return true;
+#else
 	// for now only check 16 bit images
 	if (flags & image_t::IMG_IS_16BIT) {
 		PIXVAL16* src = data[0];
@@ -367,8 +372,6 @@ bool image_t::image_has_valid_data() const
 		}
 		return src == end;
 	}
-
-#else
 	return true;
 #endif
 }

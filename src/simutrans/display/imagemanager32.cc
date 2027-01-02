@@ -378,6 +378,10 @@ static uint32 recode_img_src_target16to32(scr_coord_val h, PIXVAL16* src, const 
 }
 
 
+#define RED32(p) ((uint8 *)(p))[2]
+#define GREEN32(p) ((uint8 *)(p))[1]
+#define BLUE32(p) ((uint8 *)(p))[0]
+
 /**
  * Convert a certain image data to actual output data
  */
@@ -402,24 +406,22 @@ static uint32 recode_img_darken32( sint16 h, PIXVAL16* src, const PIXVAL16* targ
 					runlen &= ~TRANSPARENT_RUN;
 					while (runlen--) {
 						// darken transparent color
-						image_t::ARGB rgba = img.get_argb(src);
-						rgba.r *= RG_night_multiplier;
-						rgba.g *= RG_night_multiplier;
-						rgba.b *= B_night_multiplier;
-						img.write_argb(dest,rgba);
-						src += 2;
+						*dest++ = *src++;
+						*dest++ = *src++;
+						RED32(dest - 2) *= RG_night_multiplier;
+						GREEN32(dest - 2) *= RG_night_multiplier;
+						BLUE32(dest - 2) *= B_night_multiplier;
 					}
 				}
 				else {
 					// now just convert the color pixels
 					while (runlen--) {
 						// darken opaue color
-						image_t::ARGB rgba = img.get_argb(src);
-						rgba.r *= RG_night_multiplier;
-						rgba.g *= RG_night_multiplier;
-						rgba.b *= B_night_multiplier;
-						img.write_argb(dest, rgba);
-						src += 2;
+						*dest++ = *src++;
+						*dest++ = *src++;
+						RED32(dest-2) *= RG_night_multiplier;
+						GREEN32(dest-2) *= RG_night_multiplier;
+						BLUE32(dest-2) *= B_night_multiplier;
 					}
 				}
 				// next clear run or zero = end
@@ -464,22 +466,32 @@ static void recode_img(const image_id n, const sint8 player_nr, bool daynight)
 			assert(0);
 		}
 		else {
+			uint32 len_day = im.zoom_data[0] ? im.zoom_len[0] : im.node->len[0];
+			uint32 len_night = im.zoom_data[1] ? im.zoom_len[1] : im.node->len[1];
+			uint32 len_player = im.zoom_data[2] ? im.zoom_len[2] : im.node->len[2];
+			uint32 len = max(len_day, max(len_night, len_player));	// buffer large enough for day/nicht and colors
+
 			PIXVAL16* src = (PIXVAL16*)(im.zoom_data[0] ? im.zoom_data[0] : im.node->data[0]);
 			PIXVAL16*& dest = (im.recode_flags & FLAG_HAS_PLAYER_COLOR) ? im.player_data[player_nr] : im.recoded_data;
-			uint32 len = im.zoom_data[0] ? im.zoom_len[0] : im.node->len[0];
 			if (dest == NULL) {
 				dest = MALLOCN(PIXVAL16, len * 2);
 			}
 			// contains now the player color ...
 			if (!daynight || night_shift == 0) {
 				// just copy day image
-				memcpy(dest, src, len * sizeof(PIXVAL16));
+				memcpy(dest, src, len_day * sizeof(PIXVAL16));
 			}
 			else {
 				PIXVAL16* src_night = (PIXVAL16*)(im.zoom_data[1] ? im.zoom_data[1] : im.node->data[1]);
 				if (src_night) {
-					// blend with night image
-					assert(0);
+					if (night_shift < 4) {
+						// just darken as needed
+						recode_img_darken32(im.img.h, src, dest);
+					}
+					else {
+						// copy night image
+						memcpy(dest, src_night, len_night * sizeof(PIXVAL16));
+					}
 				}
 				else {
 					// just darken as needed
