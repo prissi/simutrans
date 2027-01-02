@@ -22,78 +22,6 @@
 
 typedef uint16 PIXVAL16;
 
-#if COLOUR_DEPTH == 0
-
-/**
- * Data of one image
- *
- * Child nodes:
- *  (none)
- */
-class image_t : public obj_desc_t
-{
-private:
-	static freelist_tpl<image_t> ifl;
-
-public:
-	enum {
-		IMG_ZOOMABLE = 1,
-		IMG_IS_16BIT = 2,
-		IMG_HAS_PLAYER1_COLOR = 4,
-		IMG_HAS_PLAYER2_COLOR = 8,
-		IMG_HAS_NIGHT_COLOR = 16
-	};
-
-	static const uint32 rgbtab[SPECIAL];
-
-	scr_coord_val x = 0;  ///< x offset of data[] image
-	scr_coord_val y = 0;  ///< y offset of data[] image
-	scr_coord_val w = 0;  ///< width of data[] image
-	scr_coord_val h = 0;  ///< height of data[] image
-	image_id imageid = 0; ///< Graphics renderer image id
-
-	void* operator new(size_t) { return ifl.gimme_node(); }
-	void operator delete(void* p) { return ifl.putback_node(p); }
-
-	static image_t* copy_image(const image_t& other);
-
-	const image_t* get_pic() const { return this; }
-
-	image_id get_id() const { return imageid; }
-
-	/* rotate_image_data - produces a (rotated) image
-	 * only rotates by 90 degrees or multiples thereof, and assumes a square image
-	 * Otherwise it will only succeed for angle=0;
-	 */
-	image_t* copy_rotate(const sint16 angle) const;
-
-	image_t* copy_flipvertical() const;
-	image_t* copy_fliphorizontal() const;
-
-	static image_t* create_single_pixel();
-
-	struct ARGB {
-		uint8 r, g, b, a; // or uint8 c[4];
-	};
-
-	inline bool is_transparent(STORED_PIXVAL pix) const {
-		return pix >= 0x8020;
-	}
-
-	inline ARGB get_argb(STORED_PIXVAL pix) const {
-		return ARGB{ 0,0,0,0 };
-	}
-
-	inline STORED_PIXVAL get_pixval(ARGB) const { return 0xFFFF;  }
-
-	void register_image() { this->imageid = gfx->register_image(this); }
-
-private:
-	friend class image_reader_t;
-};
-
-#else
-
 
 /**
  * Data of one image
@@ -126,24 +54,28 @@ public:
 	scr_coord_val w = 0;  ///< width of data[] image
 	scr_coord_val h = 0;  ///< height of data[] image
 	image_id imageid = 0; ///< Graphics renderer image id
+#if COLOUR_DEPTH > 0
 	uint8 flags = 0;      ///< some images may not be zoomed i.e. icons
 	uint32 len[MAX_PIX] = { 0,0,0 };         ///< length of data[] in STORED_PIXVAL units
 	PIXVAL16* data[MAX_PIX] = { 0,0,0 };///< RLE encoded image data, stored space
-
-	void* operator new(size_t) { return ifl.gimme_node(); }
-	void operator delete(void* p) { return ifl.putback_node(p); }
 
 	~image_t()
 	{
 		assert(len[0] != 0xFFFF);
 		for (int i = 0; i < MAX_PIX; i++) {
-			if (data[i]  &&  len[0]) {
-				delete [] data[i];
+			if (data[i] && len[0]) {
+				delete[] data[i];
 				data[i] = (PIXVAL16*)-1; // mark illegal
 				len[0] = 0xFFFF;
 			}
 		}
 	}
+#else
+#define flags 0
+#endif
+
+	void* operator new(size_t) { return ifl.gimme_node(); }
+	void operator delete(void* p) { return ifl.putback_node(p); }
 
 	static image_t* copy_image(const image_t& other);
 
@@ -165,10 +97,6 @@ public:
 	struct ARGB {
 		uint8 a, r, g, b; // or uint8 c[4];
 	};
-
-	inline bool is_transparent(STORED_PIXVAL pix) const {
-		return pix >= 0x8020;
-	}
 
 	inline ARGB get_argb(const STORED_PIXVAL *pix_ptr) const {
 		// assume RGB 555 and special
@@ -298,7 +226,5 @@ public:
 private:
 	friend class image_reader_t;
 };
-
-#endif
-
+#undef flags
 #endif

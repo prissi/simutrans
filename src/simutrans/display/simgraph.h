@@ -79,7 +79,7 @@ typedef void (*draw_alpha_proc)(const image_id n, const image_id alpha_n, const 
 /// 9-slice type
 typedef image_id stretch_map_t[3][3];
 
-#if COLOUR_DEPTH != 0
+#if COLOUR_DEPTH > 0
 #  define MAX_ZOOM_FACTOR (13)
 #  define ZOOM_NEUTRAL    (7)
 #else

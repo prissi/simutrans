@@ -53,8 +53,8 @@ private:
 	static uint16* encode_image16(uint32 *src, dimension* dim, int* len);
 
 	/// Encodes an image into a sprite data structure
-	/// may fail on special colors.
-	static uint16* encode_image32(uint32 *src, dimension* dim, int* len, bool break_on_special_colors);
+	/// ignores special colors.
+	static uint16* encode_image32(uint32 *src, dimension* dim, int* len);
 };
 
 #endif

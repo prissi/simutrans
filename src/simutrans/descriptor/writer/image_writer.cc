@@ -134,14 +134,20 @@ inline bool is_transparent( const uint32 pix )
 }
 
 
-static void init_dim(uint32 *image, dimension *dim, int img_size)
+bool init_dim(uint32 *image, dimension *dim, int img_size)
 {
 	int x,y;
 	bool found = false;
+	bool special = false;
 
 	for (y = 0; y < img_size; y++) {
 		for (x = 0; x < img_size; x++) {
-			if(  !is_transparent(image[x + y * img_size])  ) {
+			uint32 pix = image[x + y * img_size];
+			if(  !is_transparent(pix)  ) {
+				if (!special) {
+					uint16 pixval = pixrgb_to_pixval(pix);
+					special = (pixval >= 0x8000 && pixval <= 0x8020 + 31 * 31);
+				}
 				if (x < dim->xmin) dim->xmin = x;
 				if (y < dim->ymin) dim->ymin = y;
 				if (x > dim->xmax) dim->xmax = x;
@@ -155,6 +161,7 @@ static void init_dim(uint32 *image, dimension *dim, int img_size)
 		dim->xmin = 1;
 		dim->ymin = 1;
 	}
+	return special;
 }
 
 
@@ -271,7 +278,7 @@ uint16 *image_writer_t::encode_image16(uint32 *src, dimension *dim, int *len)
  * or opaque run either followed by alpha run or a transparent run (got first line)
  * end of row marked by 0x0000 for transparent run
  */
-uint16* image_writer_t::encode_image32(uint32 *src, dimension* dim, int* len, bool break_on_special_colors)
+uint16* image_writer_t::encode_image32(uint32 *src, dimension* dim, int* len)
 {
 	uint16* dest;
 	uint16* dest_base = new uint16[img_size * img_size * 4];
@@ -310,13 +317,6 @@ uint16* image_writer_t::encode_image32(uint32 *src, dimension* dim, int* len, bo
 			uint16 has_transparent = 0;
 			while (!is_transparent(pix)) {
 				uint16 pixval = pixrgb_to_pixval(pix);
-				if (break_on_special_colors) {
-					if (pixval >= 0x8000 && pixval <= 0x8020 + (31 * 31)) {
-						// using special colors => need 16 bit encoding
-						delete[] dest_base;
-						return NULL;
-					}
-				}
 				// write the colored pixel
 				if (pixval > 0x8020 && !has_transparent) {
 					if (count) {
@@ -605,22 +605,16 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 			// subsequent images may be larger, so we do this later
 			if (check_16bit) {
 				// only one image for sure
-				init_dim(image_data[0], &dim, img_size);
-				int len;
-#if IMG_VERSION >= 4
-				pixdata[0] = encode_image32(image_data[0], &dim, &len, true);
-#endif
-				if (!pixdata[0]) {
+				if (init_dim(image_data[0], &dim, img_size)) {
 					// we have special colors => use 16 bit
-					dbg->warning("Endocding as 16 bit because of special colors (overide with |)", "%s.%s", imagekey.c_str(), numkey.c_str());
+					int len = 0;
 					pixdata[0] = encode_image16(image_data[0], &dim, &len);
 					pixlen[0] = len;	// because it is saved in unit16
 #if IMG_VERSION >= 4
 					image.flags |= image_t::IMG_IS_16BIT;
+					dbg->warning("Endocding as 16 bit because of special colors (overide with |)", "%s.%s", imagekey.c_str(), numkey.c_str());
 #endif
-				}
-				else {
-					pixlen[0] = len;
+					break;
 				}
 			}
 		}
@@ -707,7 +701,7 @@ void image_writer_t::write_obj(FILE* outfp, obj_node_t& parent, std::string an_i
 			for (int index = 0; index < MAX_PIX; index++) {
 				if (image_data[index]) {
 					int len;
-					pixdata[index] = encode_image32(image_data[0], &dim, &len, false);
+					pixdata[index] = encode_image32(image_data[0], &dim, &len);
 					pixlen[index] = len;
 				}
 			}

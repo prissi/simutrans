@@ -1009,9 +1009,11 @@ static uint32 rezoom_core16bit( const image_t *img, sint8 num, sint16 den, int n
 }
 
 
+#undef  SumSubpixel
+
 // for zoom out 32b
 #ifndef SIM_BIG_ENDIAN
-#define SumSubpixel32(p) \
+#define SumSubpixel(p) \
 	if(alpha(p)<255  &&  valid<255) { \
         a += ((uint8*)(p))[3]; \
 		r += ((uint8*)(p))[2]; \
@@ -1020,8 +1022,8 @@ static uint32 rezoom_core16bit( const image_t *img, sint8 num, sint16 den, int n
         valid ++; \
 	}
 #else
-if (alpha(p) < 255 && valid < 255) {
-	\
+#define SumSubpixel(p) \
+	if (alpha(p) < 255 && valid < 255) { \
 		a += ((uint8*)(p))[0]; \
 		r += ((uint8*)(p))[1]; \
 		g += ((uint8*)(p))[2]; \
@@ -1032,7 +1034,7 @@ if (alpha(p) < 255 && valid < 255) {
 
 #ifndef SIM_BIG_ENDIAN
 #define WritePixel32(p) \
-	if(alpha(p)==255  ||  valid==0) { \
+	if(valid==0) { \
 		*(p) = 0xFFFFFFFFul; \
 	} \
 	else { \
@@ -1044,7 +1046,7 @@ if (alpha(p) < 255 && valid < 255) {
 	}
 #else
 #define WritePixel32(p) \
-	if(alpha(p)==255  ||  valid=0) { \
+	if(valid=0) { \
 		*(p) = 0xFFFFFFFFul; \
 	} \
 	else { \
@@ -1058,7 +1060,7 @@ if (alpha(p) < 255 && valid < 255) {
 #ifndef SIM_BIG_ENDIAN
 #define alpha(p) (((uint8*)(p))[3])
 #else
-#define alpha(p) (((uint8*)(p))[1])
+#define alpha(p) (((uint8*)(p))[0])
 #endif
 
 
@@ -1080,15 +1082,124 @@ uint32 inline zoomin_pixel32(uint32* p, uint32* pab, uint32* prl, uint32* pdia)
 	uint16 r = 0, g = 0, b = 0, a = 0;
 	SumSubpixel(pab);
 	SumSubpixel(prl);
-	if (a > 4 * valid) {
+	if (valid == 0) {
+		return 0xFFFFFFFF;
+	}
+	else if (a > 4 * valid) {
 		// transparent
-		return ((a / valid) << 24) + ((r / valid) << 16) + ((g / valid) << 8) + (b / valid);
+		return (((uint32)a / valid) << 24) + ((r / valid) << 16) + ((g / valid) << 8) + (b / valid);
 	}
 	else {
 		// opaque
-		return ((r / valid) << 16) + ((g / valid) << 8) + (b / valid);
+		return (((uint32)r / valid) << 16) + ((g / valid) << 8) + (b / valid);
 	}
 }
+
+
+// colors with higher alpha are considered transparent
+#define ALPHA_THRESHOLD_HIGH (0xF8000000u)
+#define ALPHA_THRESHOLD_LOW (0x07FFFFFFu)
+
+
+/**
+ * Encodes an image into a 32 bit data struct
+ * may fail on special colorsspecial colors.
+ *
+ * the data are rle encoded same as 16 bit
+ * alternating tansparent run then
+ * either 0x8000+x for alpha run, followed by and opaque run
+ * or opaque run either followed by alpha run or a transparent run (got first line)
+ * end of row marked by 0x0000 for transparent run
+ */
+static uint32 encode_image32(uint32* src, PIXVAL* dest_base, scr_rect* dim, sint32 img_size)
+{
+	uint16* dest = dest_base;
+	uint16* colored_run_counter;
+
+	const sint32 x = dim->x;
+	const sint32 max_width = dim->w + 1;
+
+	for (int line = dim->y; line <= dim->y + dim->h; line++) {
+		int row_px_count = 0; // index of the currently handled pixel
+		uint16 clear_colored_run_pair_count = 0;
+
+		uint32 pix = src[x + row_px_count + line * img_size];
+		row_px_count++;
+
+		do { // read one row
+			uint16 count = 0;
+
+			// read transparent pixels
+			while (pix >= ALPHA_THRESHOLD_HIGH) {
+				count++;
+				if (row_px_count >= max_width) { // end of line ?
+					break;
+				}
+				pix = src[x + row_px_count + line * img_size];
+				row_px_count++;
+			}
+			// write number of transparent pixels
+			*dest++ = count;
+
+			// position to write number of colored pixels to
+			colored_run_counter = dest++;
+			count = 0;
+
+			uint16 has_transparent = 0;
+			while (pix < ALPHA_THRESHOLD_HIGH) {
+				// write the colored pixel
+				if (pix>= ALPHA_THRESHOLD_LOW && !has_transparent) {
+					if (count) {
+						*colored_run_counter = count;
+						*dest++ = 0x8000;
+						colored_run_counter = dest++;
+						count = 0;
+					}
+					has_transparent = 0x8000;
+				}
+				else if (pix < ALPHA_THRESHOLD_LOW && has_transparent) {
+					if (count) {
+						*colored_run_counter = count + has_transparent;
+						*dest++ = 0x8000;
+						colored_run_counter = dest++;
+						count = 0;
+					}
+					has_transparent = 0;
+				}
+				if (!has_transparent) {
+					pix &= 0x00FFFFFFul;
+				}
+				memcpy(dest, &pix, sizeof(uint32));
+				dest += 2;
+				count++;
+				if (row_px_count >= max_width) { // end of line ?
+					break;
+				}
+				pix = src[x + row_px_count + line * img_size];
+				row_px_count++;
+			}
+
+			/*
+			 * If it is not the first clear-colored-run pair and its colored run is empty
+			 * --> it is superfluous and can be removed by rolling back the pointer
+			 */
+			if (clear_colored_run_pair_count > 0 && count == 0) {
+				dest -= 2;
+				// this only happens at the end of a line, so no need to increment clear_colored_run_pair_count
+			}
+			else {
+				*colored_run_counter = count + has_transparent;
+				clear_colored_run_pair_count++;
+			}
+		} while (row_px_count < max_width);
+
+		*dest++ = 0;
+	}
+
+	return dest - dest_base;
+}
+
+
 
 
 // actual zooming and returns the length in PIXVAL16
@@ -1151,7 +1262,7 @@ static uint32 rezoom_core32bit(const image_t* img, int node, sint8 num, sint16 d
 		runlen = *src++;
 		do {
 			// clear run
-			p += (runlen & ~TRANSPARENT_RUN) * 4;
+			p += (runlen & ~TRANSPARENT_RUN);
 			// color pixel
 			runlen = (*src++) & ~TRANSPARENT_RUN;
 			while (runlen--) {
@@ -1169,10 +1280,15 @@ static uint32 rezoom_core32bit(const image_t* img, int node, sint8 num, sint16 d
 	switch (den) {
 	case 1: {
 		assert(num == 2);
-
+		// double size
 		// first half row - just copy values, do not fiddle with neighbor colors
 		uint32* p1 = buffer + baseoff;
-		memcpy(dest, p1, orgzoomwidth * sizeof(uint32));
+		for (sint16 x = 0; x < orgzoomwidth; x++) {
+			uint32 c1 = p1[x];
+			// now set the pixel twice ...
+			dest[x * 2] = c1;
+			dest[x * 2 + 1] = c1;
+		}
 		// skip one line
 		dest += newzoomwidth;
 
@@ -1185,16 +1301,16 @@ static uint32 rezoom_core32bit(const image_t* img, int node, sint8 num, sint16 d
 				uint32* px1 = p1 + x;
 
 				// pixel at 2,2 in 2x2 superpixel
-				dest[x + 1] = zoomin_pixel32(px1, px1 + 1, px1 + basewidth, px1 + basewidth + 1);
+				dest[x*2 + 1] = zoomin_pixel32(px1, px1 + 1, px1 + basewidth, px1 + basewidth + 1);
 
 				// pixel at 2,1 in next 2x2 superpixel
-				dest[x + 2] = zoomin_pixel32(px1+1, px1, px1 + basewidth + 1, px1 + basewidth);
+				dest[x*2 + 2] = zoomin_pixel32(px1+1, px1, px1 + basewidth + 1, px1 + basewidth);
 
 				// pixel at 1,2 in next row 2x2 superpixel
-				dest[x + newzoomwidth+ 1] = zoomin_pixel32(px1 + basewidth, px1 + basewidth + 1, px1, px1 + 1);
+				dest[x*2 + newzoomwidth+ 1] = zoomin_pixel32(px1 + basewidth, px1 + basewidth + 1, px1, px1 + 1);
 
 				// pixel at 1,1 in next row next 2x2 superpixel
-				dest[x + newzoomwidth + 2] = zoomin_pixel32(px1 + basewidth +1, px1 + basewidth, px1 + 1, px1);
+				dest[x*2 + newzoomwidth + 2] = zoomin_pixel32(px1 + basewidth +1, px1 + basewidth, px1 + 1, px1);
 			}
 			// copy rightmost pixels
 			dest[2 * orgzoomwidth - 1] = p1[orgzoomwidth - 1];
@@ -1204,7 +1320,12 @@ static uint32 rezoom_core32bit(const image_t* img, int node, sint8 num, sint16 d
 		}
 		// last half row - just copy values, do not fiddle with neighbor colors
 		p1 = buffer + baseoff + (orgzoomheight - 1) * basewidth;
-		memcpy(dest, p1, orgzoomwidth * sizeof(uint32));
+		for (sint16 x = 0; x < orgzoomwidth; x++) {
+			uint32 c1 = p1[x];
+			// now set the pixel twice ...
+			dest[x * 2] = c1;
+			dest[x * 2 + 1] = c1;
+		}
 		break;
 	}
 	case 2:
@@ -1216,10 +1337,10 @@ static uint32 rezoom_core32bit(const image_t* img, int node, sint8 num, sint16 d
 				uint16 a = 0, r = 0, g = 0, b = 0;
 				sint16 xreal1 = ((x * den + 0 - x_rem) / num);
 				sint16 xreal2 = ((x * den + 1 - x_rem) / num);
-				SumSubpixel32(p1 + xreal1);
-				SumSubpixel32(p1 + xreal2);
-				SumSubpixel32(p2 + xreal1);
-				SumSubpixel32(p2 + xreal2);
+				SumSubpixel(p1 + xreal1);
+				SumSubpixel(p1 + xreal2);
+				SumSubpixel(p2 + xreal1);
+				SumSubpixel(p2 + xreal2);
 				WritePixel32(dest);
 				dest++;
 			}
@@ -1236,15 +1357,15 @@ static uint32 rezoom_core32bit(const image_t* img, int node, sint8 num, sint16 d
 				sint16 xreal1 = ((x * den + 0 - x_rem) / num);
 				sint16 xreal2 = ((x * den + 1 - x_rem) / num);
 				sint16 xreal3 = ((x * den + 2 - x_rem) / num);
-				SumSubpixel32(p1 + xreal1);
-				SumSubpixel32(p1 + xreal2);
-				SumSubpixel32(p1 + xreal3);
-				SumSubpixel32(p2 + xreal1);
-				SumSubpixel32(p2 + xreal2);
-				SumSubpixel32(p2 + xreal3);
-				SumSubpixel32(p3 + xreal1);
-				SumSubpixel32(p3 + xreal2);
-				SumSubpixel32(p3 + xreal3);
+				SumSubpixel(p1 + xreal1);
+				SumSubpixel(p1 + xreal2);
+				SumSubpixel(p1 + xreal3);
+				SumSubpixel(p2 + xreal1);
+				SumSubpixel(p2 + xreal2);
+				SumSubpixel(p2 + xreal3);
+				SumSubpixel(p3 + xreal1);
+				SumSubpixel(p3 + xreal2);
+				SumSubpixel(p3 + xreal3);
 				WritePixel32(dest);
 				dest++;
 			}
@@ -1263,22 +1384,22 @@ static uint32 rezoom_core32bit(const image_t* img, int node, sint8 num, sint16 d
 				sint16 xreal2 = ((x * den + 1 - x_rem) / num);
 				sint16 xreal3 = ((x * den + 2 - x_rem) / num);
 				sint16 xreal4 = ((x * den + 3 - x_rem) / num);
-				SumSubpixel32(p1 + xreal1);
-				SumSubpixel32(p1 + xreal2);
-				SumSubpixel32(p1 + xreal3);
-				SumSubpixel32(p1 + xreal4);
-				SumSubpixel32(p2 + xreal1);
-				SumSubpixel32(p2 + xreal2);
-				SumSubpixel32(p2 + xreal3);
-				SumSubpixel32(p2 + xreal4);
-				SumSubpixel32(p3 + xreal1);
-				SumSubpixel32(p3 + xreal2);
-				SumSubpixel32(p3 + xreal3);
-				SumSubpixel32(p3 + xreal4);
-				SumSubpixel32(p4 + xreal1);
-				SumSubpixel32(p4 + xreal2);
-				SumSubpixel32(p4 + xreal3);
-				SumSubpixel32(p4 + xreal4);
+				SumSubpixel(p1 + xreal1);
+				SumSubpixel(p1 + xreal2);
+				SumSubpixel(p1 + xreal3);
+				SumSubpixel(p1 + xreal4);
+				SumSubpixel(p2 + xreal1);
+				SumSubpixel(p2 + xreal2);
+				SumSubpixel(p2 + xreal3);
+				SumSubpixel(p2 + xreal4);
+				SumSubpixel(p3 + xreal1);
+				SumSubpixel(p3 + xreal2);
+				SumSubpixel(p3 + xreal3);
+				SumSubpixel(p3 + xreal4);
+				SumSubpixel(p4 + xreal1);
+				SumSubpixel(p4 + xreal2);
+				SumSubpixel(p4 + xreal3);
+				SumSubpixel(p4 + xreal4);
 				WritePixel32(dest);
 				dest++;
 			}
@@ -1305,70 +1426,70 @@ static uint32 rezoom_core32bit(const image_t* img, int node, sint8 num, sint16 d
 				sint16 xreal6 = ((x * den + 5 - x_rem) / num);
 				sint16 xreal7 = ((x * den + 6 - x_rem) / num);
 				sint16 xreal8 = ((x * den + 7 - x_rem) / num);
-				SumSubpixel32(p1 + xreal1);
-				SumSubpixel32(p1 + xreal2);
-				SumSubpixel32(p1 + xreal3);
-				SumSubpixel32(p1 + xreal4);
-				SumSubpixel32(p1 + xreal5);
-				SumSubpixel32(p1 + xreal6);
-				SumSubpixel32(p1 + xreal7);
-				SumSubpixel32(p1 + xreal8);
-				SumSubpixel32(p2 + xreal1);
-				SumSubpixel32(p2 + xreal2);
-				SumSubpixel32(p2 + xreal3);
-				SumSubpixel32(p2 + xreal4);
-				SumSubpixel32(p2 + xreal5);
-				SumSubpixel32(p2 + xreal6);
-				SumSubpixel32(p2 + xreal7);
-				SumSubpixel32(p2 + xreal8);
-				SumSubpixel32(p3 + xreal1);
-				SumSubpixel32(p3 + xreal2);
-				SumSubpixel32(p3 + xreal3);
-				SumSubpixel32(p3 + xreal4);
-				SumSubpixel32(p3 + xreal5);
-				SumSubpixel32(p3 + xreal6);
-				SumSubpixel32(p3 + xreal7);
-				SumSubpixel32(p3 + xreal8);
-				SumSubpixel32(p4 + xreal1);
-				SumSubpixel32(p4 + xreal2);
-				SumSubpixel32(p4 + xreal3);
-				SumSubpixel32(p4 + xreal4);
-				SumSubpixel32(p4 + xreal5);
-				SumSubpixel32(p4 + xreal6);
-				SumSubpixel32(p4 + xreal7);
-				SumSubpixel32(p4 + xreal8);
-				SumSubpixel32(p5 + xreal1);
-				SumSubpixel32(p5 + xreal2);
-				SumSubpixel32(p5 + xreal3);
-				SumSubpixel32(p5 + xreal4);
-				SumSubpixel32(p5 + xreal5);
-				SumSubpixel32(p5 + xreal6);
-				SumSubpixel32(p5 + xreal7);
-				SumSubpixel32(p5 + xreal8);
-				SumSubpixel32(p6 + xreal1);
-				SumSubpixel32(p6 + xreal2);
-				SumSubpixel32(p6 + xreal3);
-				SumSubpixel32(p6 + xreal4);
-				SumSubpixel32(p6 + xreal5);
-				SumSubpixel32(p6 + xreal6);
-				SumSubpixel32(p6 + xreal7);
-				SumSubpixel32(p6 + xreal8);
-				SumSubpixel32(p7 + xreal1);
-				SumSubpixel32(p7 + xreal2);
-				SumSubpixel32(p7 + xreal3);
-				SumSubpixel32(p7 + xreal4);
-				SumSubpixel32(p7 + xreal5);
-				SumSubpixel32(p7 + xreal6);
-				SumSubpixel32(p7 + xreal7);
-				SumSubpixel32(p7 + xreal8);
-				SumSubpixel32(p8 + xreal1);
-				SumSubpixel32(p8 + xreal2);
-				SumSubpixel32(p8 + xreal3);
-				SumSubpixel32(p8 + xreal4);
-				SumSubpixel32(p8 + xreal5);
-				SumSubpixel32(p8 + xreal6);
-				SumSubpixel32(p8 + xreal7);
-				SumSubpixel32(p8 + xreal8);
+				SumSubpixel(p1 + xreal1);
+				SumSubpixel(p1 + xreal2);
+				SumSubpixel(p1 + xreal3);
+				SumSubpixel(p1 + xreal4);
+				SumSubpixel(p1 + xreal5);
+				SumSubpixel(p1 + xreal6);
+				SumSubpixel(p1 + xreal7);
+				SumSubpixel(p1 + xreal8);
+				SumSubpixel(p2 + xreal1);
+				SumSubpixel(p2 + xreal2);
+				SumSubpixel(p2 + xreal3);
+				SumSubpixel(p2 + xreal4);
+				SumSubpixel(p2 + xreal5);
+				SumSubpixel(p2 + xreal6);
+				SumSubpixel(p2 + xreal7);
+				SumSubpixel(p2 + xreal8);
+				SumSubpixel(p3 + xreal1);
+				SumSubpixel(p3 + xreal2);
+				SumSubpixel(p3 + xreal3);
+				SumSubpixel(p3 + xreal4);
+				SumSubpixel(p3 + xreal5);
+				SumSubpixel(p3 + xreal6);
+				SumSubpixel(p3 + xreal7);
+				SumSubpixel(p3 + xreal8);
+				SumSubpixel(p4 + xreal1);
+				SumSubpixel(p4 + xreal2);
+				SumSubpixel(p4 + xreal3);
+				SumSubpixel(p4 + xreal4);
+				SumSubpixel(p4 + xreal5);
+				SumSubpixel(p4 + xreal6);
+				SumSubpixel(p4 + xreal7);
+				SumSubpixel(p4 + xreal8);
+				SumSubpixel(p5 + xreal1);
+				SumSubpixel(p5 + xreal2);
+				SumSubpixel(p5 + xreal3);
+				SumSubpixel(p5 + xreal4);
+				SumSubpixel(p5 + xreal5);
+				SumSubpixel(p5 + xreal6);
+				SumSubpixel(p5 + xreal7);
+				SumSubpixel(p5 + xreal8);
+				SumSubpixel(p6 + xreal1);
+				SumSubpixel(p6 + xreal2);
+				SumSubpixel(p6 + xreal3);
+				SumSubpixel(p6 + xreal4);
+				SumSubpixel(p6 + xreal5);
+				SumSubpixel(p6 + xreal6);
+				SumSubpixel(p6 + xreal7);
+				SumSubpixel(p6 + xreal8);
+				SumSubpixel(p7 + xreal1);
+				SumSubpixel(p7 + xreal2);
+				SumSubpixel(p7 + xreal3);
+				SumSubpixel(p7 + xreal4);
+				SumSubpixel(p7 + xreal5);
+				SumSubpixel(p7 + xreal6);
+				SumSubpixel(p7 + xreal7);
+				SumSubpixel(p7 + xreal8);
+				SumSubpixel(p8 + xreal1);
+				SumSubpixel(p8 + xreal2);
+				SumSubpixel(p8 + xreal3);
+				SumSubpixel(p8 + xreal4);
+				SumSubpixel(p8 + xreal5);
+				SumSubpixel(p8 + xreal6);
+				SumSubpixel(p8 + xreal7);
+				SumSubpixel(p8 + xreal8);
 				WritePixel32(dest);
 				dest++;
 			}
@@ -1377,68 +1498,10 @@ static uint32 rezoom_core32bit(const image_t* img, int node, sint8 num, sint16 d
 	default: assert(0);
 	}
 
-	// now encode the image again
-	PIXVAL16 *data = (PIXVAL16*)buffer;
-	for (sint16 y = 0; y < newzoomheight; y++) {
-		uint32* line = ((uint32*)rezoom_baseimage2[n]) + (y * newzoomwidth);
-		PIXVAL count;
-		sint16 x = 0;
-		uint16 clear_colored_run_pair_count = 0;
-
-		do {
-			// check length of transparent pixels
-			for (count = 0; x < newzoomwidth && line[x] == 0xFFFFFFFFul; count++, x++)
-			{
-			}
-			// first runlength: transparent pixels
-			*data++ = count;
-			uint16 has_alpha = 0;
-			// copy for non-transparent
-			count = 0;
-			while (x < newzoomwidth &&  alpha(line+x) < 248) {
-				if (alpha(line+x)>8 && !has_alpha) {
-					if (count) {
-						*data++ = count;
-						data += count*2;
-						count = 0;
-						*data++ = TRANSPARENT_RUN;
-					}
-					has_alpha = TRANSPARENT_RUN;
-				}
-				else if (alpha(line+x)<8 && has_alpha) {
-					if (count) {
-						*data++ = count + TRANSPARENT_RUN;
-						data += count*2;
-						count = 0;
-						*data++ = TRANSPARENT_RUN;
-					}
-					has_alpha = 0;
-				}
-				memcpy(data + count * 2 + 1, line + x, sizeof(uint32));
-				count++;
-				x++;
-			}
-
-			/*
-			 * If it is not the first clear-colored-run pair and its colored run is empty
-			 * --> it is superfluous and can be removed by rolling back the pointer
-			 */
-			if (clear_colored_run_pair_count > 0 && count == 0) {
-				data--;
-				// this only happens at the end of a line, so no need to increment clear_colored_run_pair_count
-			}
-			else {
-				*data++ = count + has_alpha; // number of colored pixels
-				data += count*2; // skip them
-				clear_colored_run_pair_count++;
-			}
-		} while (x < newzoomwidth);
-		*data++ = 0; // mark line end
-	}
-
+	dim.x = dim.y = 0;
 	dim.w = newzoomwidth;
 	dim.h = newzoomheight;
-	return (uint32)(data - (PIXVAL16*)buffer);
+	return encode_image32((uint32*)rezoom_baseimage2[n], (PIXVAL16 *)rezoom_baseimage[n], &dim, newzoomwidth);
 }
 
 
